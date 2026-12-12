@@ -33,6 +33,9 @@ export interface Settings {
   laneZoom: number;
   /** レーンでノーツを置いたら、カーソルを1グリッド進める */
   laneAdvance: boolean;
+  /** 自分で選んだドン・カッの音のファイル名（音そのものはブラウザ内に保存） */
+  hitSoundDon: string | null;
+  hitSoundKa: string | null;
 }
 
 const DEFAULTS: Settings = {
@@ -50,6 +53,8 @@ const DEFAULTS: Settings = {
   laneGrid: 16,
   laneZoom: 240,
   laneAdvance: true,
+  hitSoundDon: null,
+  hitSoundKa: null,
 };
 
 const KEY = 'tja-editor.settings.v1';

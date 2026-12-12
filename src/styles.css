@@ -602,3 +602,18 @@ ul.restore small {
 .dv-tab .dv-default-tab .dv-default-tab-action {
   display: none;
 }
+
+dialog.settings .sound-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  flex-wrap: wrap;
+}
+dialog.settings .sound-name {
+  color: var(--fg2);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -305,6 +305,14 @@
     <input type="checkbox" checked={settings.laneAdvance} onchange={(e) => ws.updateSettings({ laneAdvance: (e.target as HTMLInputElement).checked })} />
     レーンでキーを押してノーツを置いたら、カーソルを1グリッド進める
   </label>
+  {#each [['don', 'ドンの音', settings.hitSoundDon], ['ka', 'カッの音', settings.hitSoundKa]] as [kind, label, name] (kind)}
+    <div class="sound-row">
+      {label}：<span class="sound-name">{name ?? '標準（合成した音）'}</span>
+      <button onclick={() => c.pickHitSound(kind as 'don' | 'ka')}>選ぶ</button>
+      <button onclick={() => c.ws.playback.playHit(kind as 'don' | 'ka')}>試す</button>
+      {#if name}<button onclick={() => c.resetHitSound(kind as 'don' | 'ka')}>標準に戻す</button>{/if}
+    </div>
+  {/each}
   <label>
     曲の音量 <input type="range" min="0" max="1" step="0.05" value={settings.musicVolume} oninput={(e) => setNum('musicVolume', e)} />
   </label>
