@@ -46,5 +46,12 @@ window.addEventListener('beforeunload', (e) => {
   if (ws.docs.some((d) => d.dirty)) e.preventDefault();
 });
 
+// 公開版ではオフラインでも開けるようにする（開発中は使わない）
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
 // 開発用: コンソールから中身を見られるようにする
 (window as unknown as { tjaEditor: unknown }).tjaEditor = { ws, controller };
