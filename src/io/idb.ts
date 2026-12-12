@@ -3,7 +3,7 @@
  * 譜面はこの端末のブラウザの中だけに保存され、どこにも送られない。
  */
 const DB_NAME = 'tja-editor';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export interface AutosaveRecord {
   key: string;
@@ -37,6 +37,7 @@ function open(): Promise<IDBDatabase> {
         const s = db.createObjectStore('backups', { keyPath: 'id', autoIncrement: true });
         s.createIndex('name', 'name');
       }
+      if (!db.objectStoreNames.contains('sounds')) db.createObjectStore('sounds', { keyPath: 'key' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -51,7 +52,7 @@ function wrap<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
-async function store(name: 'autosave' | 'backups', mode: IDBTransactionMode) {
+async function store(name: 'autosave' | 'backups' | 'sounds', mode: IDBTransactionMode) {
   const db = await open();
   return db.transaction(name, mode).objectStore(name);
 }
@@ -90,4 +91,28 @@ export async function addBackup(name: string, bytes: Uint8Array): Promise<void> 
 export async function listBackups(): Promise<BackupRecord[]> {
   const all = (await wrap((await store('backups', 'readonly')).getAll())) as BackupRecord[];
   return all.sort((a, b) => b.savedAt - a.savedAt);
+}
+
+// ---------------------------------------------------------------- ドン・カッの音（自分で選んだもの）
+
+export interface SoundRecord {
+  key: 'don' | 'ka';
+  name: string;
+  bytes: ArrayBuffer;
+}
+
+export async function putSound(r: SoundRecord): Promise<void> {
+  await wrap((await store('sounds', 'readwrite')).put(r));
+}
+
+export async function deleteSound(key: 'don' | 'ka'): Promise<void> {
+  await wrap((await store('sounds', 'readwrite')).delete(key));
+}
+
+export async function listSounds(): Promise<SoundRecord[]> {
+  try {
+    return (await wrap((await store('sounds', 'readonly')).getAll())) as SoundRecord[];
+  } catch {
+    return [];
+  }
 }

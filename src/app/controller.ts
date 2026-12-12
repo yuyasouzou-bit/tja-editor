@@ -22,7 +22,7 @@ import {
   saveAs as saveAsFile,
   type OpenedSet,
 } from '../io/files';
-import { addBackup, deleteAutosave, listAutosaves, putAutosave, type AutosaveRecord } from '../io/idb';
+import { addBackup, deleteAutosave, deleteSound, listAutosaves, listSounds, putAutosave, putSound, type AutosaveRecord } from '../io/idb';
 
 export type UnmappableChoice = 'utf8' | 'replace' | 'cancel';
 
@@ -65,6 +65,36 @@ export class AppController {
     readonly preview: PreviewPanel,
   ) {
     this.startAutosave();
+    void this.loadHitSounds();
+  }
+
+  // ------------------------------------------------------------ ドン・カッの音
+
+  private async loadHitSounds() {
+    for (const r of await listSounds()) await this.ws.playback.setCustomSound(r.key, r.bytes).catch(() => {});
+  }
+
+  /** ドン・カッの音を自分のファイルにする（ブラウザ内に保存し、どこにも送らない） */
+  async pickHitSound(kind: 'don' | 'ka'): Promise<void> {
+    this.ws.playback.ensureContext();
+    const f = await pickAudio();
+    if (!f) return;
+    const bytes = await f.arrayBuffer();
+    try {
+      await this.ws.playback.setCustomSound(kind, bytes);
+    } catch {
+      this.ws.toast(`${f.name} は読めませんでした。wav か mp3 で試してください`, 'error');
+      return;
+    }
+    await putSound({ key: kind, name: f.name, bytes }).catch(() => {});
+    this.ws.updateSettings(kind === 'don' ? { hitSoundDon: f.name } : { hitSoundKa: f.name });
+    this.ws.playback.playHit(kind);
+  }
+
+  async resetHitSound(kind: 'don' | 'ka'): Promise<void> {
+    await this.ws.playback.setCustomSound(kind, null);
+    await deleteSound(kind).catch(() => {});
+    this.ws.updateSettings(kind === 'don' ? { hitSoundDon: null } : { hitSoundKa: null });
   }
 
   // ------------------------------------------------------------ 開く

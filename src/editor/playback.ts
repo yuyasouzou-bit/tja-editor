@@ -45,6 +45,9 @@ export class Playback {
   private musicVolume = 0.8;
   private hitVolume = 0.8;
   hitSoundsEnabled = true;
+  /** 自分で選んだドン・カッの音（なければ合成した音） */
+  private customBytes: Partial<Record<'don' | 'ka', ArrayBuffer>> = {};
+  private custom: Partial<Record<'don' | 'ka', AudioBuffer>> = {};
 
   constructor(private readonly getSource: () => PlaybackSource | null) {}
 
@@ -75,6 +78,10 @@ export class Playback {
       this.musicGain.connect(this.ctx.destination);
       this.hitGain.connect(this.ctx.destination);
       this.buffers = makeHitSounds(this.ctx);
+      for (const k of ['don', 'ka'] as const) {
+        const b = this.customBytes[k];
+        if (b) void this.decodeCustom(k, b).catch(() => {});
+      }
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
     return this.ctx;
@@ -83,6 +90,28 @@ export class Playback {
   async decodeAudio(bytes: ArrayBuffer): Promise<AudioBuffer> {
     const ctx = this.ensureContext();
     return await ctx.decodeAudioData(bytes.slice(0));
+  }
+
+  /** ドン・カッの音を差し替える（null で合成した音に戻す）。読めない音声なら例外 */
+  async setCustomSound(kind: 'don' | 'ka', bytes: ArrayBuffer | null): Promise<void> {
+    if (!bytes) {
+      delete this.customBytes[kind];
+      delete this.custom[kind];
+      return;
+    }
+    this.customBytes[kind] = bytes;
+    if (this.ctx) await this.decodeCustom(kind, bytes);
+  }
+
+  private async decodeCustom(kind: 'don' | 'ka', bytes: ArrayBuffer) {
+    const buf = await this.ctx!.decodeAudioData(bytes.slice(0));
+    if (this.customBytes[kind] === bytes) this.custom[kind] = buf;
+  }
+
+  private bufferOf(kind: 'don' | 'ka' | 'donBig' | 'kaBig' | 'tick'): AudioBuffer {
+    if (kind === 'don' || kind === 'donBig') return this.custom.don ?? this.buffers![kind];
+    if (kind === 'ka' || kind === 'kaBig') return this.custom.ka ?? this.buffers![kind];
+    return this.buffers![kind];
   }
 
   setVolumes(music: number, hit: number): void {
@@ -147,7 +176,7 @@ export class Playback {
     const ctx = this.ensureContext();
     if (!this.buffers || !this.hitGain) return;
     const src = ctx.createBufferSource();
-    src.buffer = this.buffers[kind];
+    src.buffer = this.bufferOf(kind);
     src.connect(this.hitGain);
     src.start();
   }
@@ -247,7 +276,7 @@ export class Playback {
     const when = this.ctxTimeOf(chartTime);
     if (when < ctx.currentTime - 0.01) return;
     const s = ctx.createBufferSource();
-    s.buffer = this.buffers![kind];
+    s.buffer = this.bufferOf(kind);
     s.connect(this.hitGain!);
     s.start(Math.max(when, ctx.currentTime));
     (s as unknown as { _end: number })._end = when + 1;
@@ -267,7 +296,7 @@ function lowerBound(notes: readonly TimedNote[], t: number): number {
   return lo;
 }
 
-/** ドン・カッの音を合成する（著作権のある音源は使わない） */
+/** ドン・カッの音を合成する（著作権のある音源はアプリに入れない。自分の音は設定で選べる） */
 function makeHitSounds(ctx: AudioContext) {
   const rate = ctx.sampleRate;
   const make = (dur: number, fn: (t: number) => number) => {

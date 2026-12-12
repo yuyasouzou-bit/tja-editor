@@ -189,6 +189,8 @@ export interface LineSpan {
   textMeasure: number;
   measureNo: number;
   divStart: number;
+  /** この行のノーツ記号の数 */
+  count: number;
   divs: number;
   branches: number;
 }
@@ -747,6 +749,8 @@ class TimingEngine {
       const nd = Math.max(1, divs);
       const dt = (15000.0 / this.bpm) * r * (16.0 / nd);
       const dBeat = r * (16.0 / nd) * this.hsRe;
+      let count = 0;
+      for (let n = start; n < end; n++) if (isNoteSymbolCode(raw.charCodeAt(n))) count++;
       this.forEachCurrentBranch((b) =>
         this.spans.push({
           line,
@@ -759,6 +763,7 @@ class TimingEngine {
           textMeasure: this.textMeasure,
           measureNo: this.measureCount,
           divStart: this.divInMeasure,
+          count,
           divs,
           branches: this.maskFor(b),
         }),

@@ -360,17 +360,79 @@ select {
   display: block;
 }
 
-/* レーン（準備中） */
-.lane-panel.placeholder {
+/* レーン */
+.lane-panel {
   width: 100%;
   height: 100%;
   display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.lane-panel:focus-visible .lane-canvas {
+  box-shadow: inset 0 0 0 2px #43b9d466;
+}
+.lane-toolbar {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  text-align: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.lane-toolbar button {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.lane-toolbar button.on {
+  background: #43b9d4;
+  color: #000;
+  border-color: #43b9d4;
+}
+.lane-grid {
+  margin-left: 8px;
   color: var(--fg2);
-  line-height: 1.7;
-  background: repeating-linear-gradient(90deg, #1b1c22 0 79px, #24252d 79px 80px);
+}
+.lane-grid select {
+  font-size: 12px;
+}
+.lane-info {
+  margin-left: auto;
+  color: var(--fg2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lane-canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+}
+.lane-canvas canvas {
+  display: block;
+}
+.lane-popover {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  background: var(--bg3);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  box-shadow: 0 4px 16px #0008;
+  font-size: 12px;
+}
+.lane-popover label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.lane-popover input {
+  width: 110px;
 }
 
 /* 何も開いていないとき */
@@ -539,4 +601,19 @@ ul.restore small {
 /* ウィンドウは閉じられないようにする（消えると戻し方が分かりにくいため） */
 .dv-tab .dv-default-tab .dv-default-tab-action {
   display: none;
+}
+
+dialog.settings .sound-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  flex-wrap: wrap;
+}
+dialog.settings .sound-name {
+  color: var(--fg2);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

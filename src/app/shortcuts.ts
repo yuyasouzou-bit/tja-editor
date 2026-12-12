@@ -8,7 +8,7 @@ import type { AppController } from './controller';
 export interface ShortcutDef {
   keys: string;
   label: string;
-  where: '全体' | 'プレビュー・レーン' | 'テキスト欄';
+  where: '全体' | 'プレビュー・レーン' | 'プレビュー' | 'レーン' | 'テキスト欄';
 }
 
 export const SHORTCUTS: ShortcutDef[] = [
@@ -16,9 +16,26 @@ export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'Ctrl+Enter', label: '再生／一時停止（テキスト欄でも効く。iPad は ⌘+Enter）', where: '全体' },
   { keys: 'Z / C', label: '再生速度を下げる／上げる（0.1ずつ。Shift で0.25、Alt で0.05ずつ）', where: 'プレビュー・レーン' },
   { keys: '[ / ]', label: 'ノーツの見た目の速さを下げる／上げる（tja の #SCROLL は変えない）', where: 'プレビュー・レーン' },
-  { keys: '← / →', label: '1小節もどる／進む', where: 'プレビュー・レーン' },
+  { keys: '← / →', label: '1小節もどる／進む', where: 'プレビュー' },
   { keys: 'Home / End', label: '曲の最初／最後へ', where: 'プレビュー・レーン' },
-  { keys: 'マウスホイール', label: '1拍ずつ移動（Shift で1小節ぶん）', where: 'プレビュー・レーン' },
+  { keys: 'マウスホイール', label: '1拍ずつ移動（Shift で1小節ぶん）', where: 'プレビュー' },
+  { keys: 'D F J K', label: 'カーソルの位置にドンを置く（Shift で大ドン）', where: 'レーン' },
+  { keys: 'E R U I', label: 'カーソルの位置にカッを置く（Shift で大カッ）', where: 'レーン' },
+  { keys: '1〜9', label: 'その記号を置く（5 6 7 9 は範囲または1拍の長さの連打・風船）。0 で消す', where: 'レーン' },
+  { keys: '← / →', label: 'グリッド1つぶん動く（Ctrl で1小節。Shift で範囲を選ぶ）', where: 'レーン' },
+  { keys: '↑ / ↓', label: 'グリッドを細かく／粗く（4〜192分）', where: 'レーン' },
+  { keys: 'W', label: 'ドン⇔カッ反転（選んだノーツ、なければカーソルの位置）', where: 'レーン' },
+  { keys: 'Q', label: '大小の切り替え（連打⇔大連打、風船⇔くすだま も）', where: 'レーン' },
+  { keys: 'H', label: '選んだ範囲を左右反転', where: 'レーン' },
+  { keys: 'Delete / Backspace', label: '選んだノーツ・命令を消す', where: 'レーン' },
+  { keys: 'Ctrl+C / X / V / A', label: 'コピー／切り取り／カーソルの位置に貼り付け／全部選ぶ', where: 'レーン' },
+  { keys: 'Tab', label: '選択ツール ⇔ ペン（ドン）の切り替え', where: 'レーン' },
+  { keys: 'Esc', label: '選択を外す', where: 'レーン' },
+  { keys: 'Alt+B / M / S / W / G / N / Y', label: 'カーソルの位置に BPM・拍子・SCROLL・DELAY・ゴーゴー・小節線・歌詞 を入れる', where: 'レーン' },
+  { keys: 'ダブルクリック', label: '命令の値を変える（空いた場所ならその命令を入れる）。風船は打数を変える', where: 'レーン' },
+  { keys: 'ドラッグ', label: '範囲選択。ノーツをつかむと移動、連打の終わりをつかむと長さを変える', where: 'レーン' },
+  { keys: '右クリック', label: 'ノーツを消す', where: 'レーン' },
+  { keys: 'ホイール / Ctrl+ホイール', label: '左右に動かす／拡大・縮小（中ボタンか Alt+ドラッグでもつかんで動かせる）', where: 'レーン' },
   { keys: 'Esc', label: 'テキスト欄からプレビューへ移る（スペースで再生できるように）', where: 'テキスト欄' },
   { keys: 'Alt+Z / Alt+C', label: '再生速度を下げる／上げる', where: 'テキスト欄' },
   { keys: 'Alt+[ / Alt+]', label: '見た目の速さを下げる／上げる', where: 'テキスト欄' },

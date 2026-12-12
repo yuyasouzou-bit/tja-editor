@@ -1,13 +1,1609 @@
 /**
- * レーンエディタのウィンドウ（1-B で作る。今は場所だけ用意している）。
+ * レーンエディタのウィンドウ（PeepoDrumKit のような横向きのレーン）。
+ *
+ * - 横軸は時刻。上から 小節番号 / BPM / 拍子 / SCROLL / その他(DELAYなど) / ゴーゴー / 小節線 / ノーツ / 歌詞。
+ * - 編集はすべて tja の文字の書き換え（ops.ts → edit.ts）として行う。テキスト欄・プレビューにすぐ反映され、
+ *   Undo/Redo もテキスト欄と同じ1本の履歴になる。
+ * - 編集の位置（カーソル）は再生位置と共有する。
  */
+import { isolateHistory } from '@codemirror/commands';
+import type { Workspace } from '../editor/workspace';
+import type { TimedChart, TimedEvent, TimedEventType, TimedNote } from '../core/timing';
+import { EditError, deleteCommandLine, editCommandArg, toOffsets } from '../core/edit';
+import { fracAdd, fracCmp, fracSub, ZERO, type Frac } from '../core/frac';
+import { NoteKind } from '../core/notes';
+import { formatTime, stateAtTime } from '../editor/query';
+import { laneModel, notePos, posKey, type LaneModel, type Pos } from './model';
+import { buildLaneEdits, DEFAULT_BALLOON, type EditContext, type LaneChange, type NotePlace } from './ops';
+
+export const GRIDS = [4, 8, 12, 16, 24, 32, 48, 64, 96, 192] as const;
+
+type Tool = 'select' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | 'erase';
+const TOOLS: { id: Tool; label: string; title: string }[] = [
+  { id: 'select', label: '選択', title: '選択（ドラッグで範囲選択・ノーツをつかんで移動）' },
+  { id: '1', label: 'ドン', title: 'ドンを置く（同じものをクリックで消す）' },
+  { id: '2', label: 'カッ', title: 'カッを置く' },
+  { id: '3', label: '大ドン', title: '大ドンを置く' },
+  { id: '4', label: '大カッ', title: '大カッを置く' },
+  { id: '5', label: '連打', title: '連打（ドラッグで長さ）' },
+  { id: '6', label: '大連打', title: '大連打（ドラッグで長さ）' },
+  { id: '7', label: '風船', title: '風船（ドラッグで長さ。打数はBALLOONに自動で入る）' },
+  { id: 'erase', label: '消しゴム', title: 'ノーツを消す（ドラッグでまとめて）' },
+];
+
+type LaneId = 'ruler' | 'bpm' | 'measure' | 'scroll' | 'gimmick' | 'gogo' | 'barline' | 'notes' | 'lyric';
+interface Row {
+  id: LaneId;
+  label: string;
+  y: number;
+  h: number;
+}
+
+const LANE_OF: Partial<Record<TimedEventType, LaneId>> = {
+  bpm: 'bpm',
+  measure: 'measure',
+  scroll: 'scroll',
+  hispeed: 'scroll',
+  gogostart: 'gogo',
+  gogoend: 'gogo',
+  barlineon: 'barline',
+  barlineoff: 'barline',
+  lyric: 'lyric',
+};
+const laneOfEvent = (e: TimedEvent): LaneId => LANE_OF[e.type] ?? 'gimmick';
+
+const LW = 64; // 左の見出しの幅
+
+const COL = {
+  bg: '#16171c',
+  head: '#1e1f26',
+  laneA: '#1b1c22',
+  laneB: '#202128',
+  notesBg: '#23242c',
+  measure: 'rgba(255,255,255,0.55)',
+  beat: 'rgba(255,255,255,0.16)',
+  grid: 'rgba(255,255,255,0.06)',
+  text: '#d8d8e0',
+  text2: '#9a9aa8',
+  don: '#f2492e',
+  ka: '#43b9d4',
+  roll: '#f6c018',
+  balloon: '#f57f17',
+  other: '#9a9aa8',
+  cursor: '#4fd6ff',
+  playhead: '#ffe14a',
+  sel: 'rgba(79,214,255,0.16)',
+  gogo: 'rgba(242,120,46,0.55)',
+  barOff: 'rgba(255,255,255,0.10)',
+};
+
+interface Clip {
+  items: { w: Frac; ch: string; balloon?: number }[];
+}
+let clipboard: Clip | null = null;
+
+type Drag =
+  | { k: 'box'; x0: number; t0: number; x1: number; add: boolean; moved: boolean }
+  | { k: 'move'; anchorW: Frac; x0: number; delta: Frac | null; moved: boolean }
+  | { k: 'rollEnd'; head: number; target: Pos | null }
+  | { k: 'rollNew'; ch: string; head: Pos; end: Pos | null }
+  | { k: 'erase'; done: Set<string> }
+  | { k: 'scrub' }
+  | { k: 'pan'; x0: number; v0: number };
+
 export class LanePanel {
   readonly element: HTMLElement;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly info: HTMLElement;
+  private readonly gridSel: HTMLSelectElement;
+  private readonly toolBtns = new Map<Tool, HTMLButtonElement>();
+  private w = 0;
+  private h = 0;
+  private dpr = 1;
+  private rows: Row[] = [];
+  private queued = false;
+  private looping = false;
 
-  constructor() {
+  private tool: Tool = 'select';
+  /** 左端の時刻(ms) */
+  private viewStart = -500;
+  /** 選んだノーツ（posKey） */
+  private selection = new Set<string>();
+  /** 範囲（Shift+←→ やドラッグで作る） */
+  private range: { a: Pos; b: Pos } | null = null;
+  private rangeAnchor: Pos | null = null;
+  /** 選んだ命令（行番号） */
+  private selEvent: number | null = null;
+  private cursor: Pos | null = null;
+  private drag: Drag | null = null;
+  private hoverX = -1;
+  private popover: HTMLElement | null = null;
+
+  constructor(private readonly ws: Workspace) {
     this.element = document.createElement('div');
-    this.element.className = 'lane-panel placeholder';
-    this.element.innerHTML =
-      '<div><strong>レーンエディタ</strong><br>次の段階（1-B）で、ノーツ・BPM・拍子・SCROLL・ゴーゴーなどを<br>ここで直接置けるようになります。</div>';
+    this.element.className = 'lane-panel';
+    this.element.tabIndex = 0;
+    this.element.setAttribute('aria-label', 'レーンエディタ');
+
+    const bar = document.createElement('div');
+    bar.className = 'lane-toolbar';
+    bar.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement).tagName === 'BUTTON') e.preventDefault();
+    });
+    for (const t of TOOLS) {
+      const b = document.createElement('button');
+      b.textContent = t.label;
+      b.title = t.title;
+      b.dataset.tool = t.id;
+      b.addEventListener('click', () => this.setTool(t.id));
+      this.toolBtns.set(t.id, b);
+      bar.append(b);
+    }
+    const gl = document.createElement('label');
+    gl.className = 'lane-grid';
+    gl.title = 'グリッド（↑↓で切り替え）';
+    gl.append('グリッド ');
+    this.gridSel = document.createElement('select');
+    for (const g of GRIDS) {
+      const o = document.createElement('option');
+      o.value = String(g);
+      o.textContent = `${g}分`;
+      this.gridSel.append(o);
+    }
+    this.gridSel.value = String(ws.settings.laneGrid);
+    this.gridSel.addEventListener('change', () => {
+      ws.updateSettings({ laneGrid: Number(this.gridSel.value) });
+      this.gridSel.blur();
+      this.element.focus();
+    });
+    gl.append(this.gridSel);
+    bar.append(gl);
+    this.info = document.createElement('span');
+    this.info.className = 'lane-info';
+    bar.append(this.info);
+    this.element.append(bar);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'lane-canvas';
+    this.canvas = document.createElement('canvas');
+    wrap.append(this.canvas);
+    this.element.append(wrap);
+    this.ctx = this.canvas.getContext('2d', { alpha: false })!;
+    this.setTool('select');
+
+    new ResizeObserver(() => this.resize()).observe(wrap);
+    const redraw = () => this.invalidate();
+    ws.events.on('active', () => {
+      this.clearSelection();
+      this.cursor = null;
+      redraw();
+    });
+    ws.events.on('change', ({ doc, trs }) => {
+      if (doc !== ws.active) return;
+      // テキスト欄で書き換えたときは、命令の選択（行番号）がずれるので外す
+      if (!trs.some((t) => t.isUserEvent('input.lane'))) this.selEvent = null;
+      redraw();
+    });
+    ws.events.on('course', () => {
+      this.clearSelection();
+      redraw();
+    });
+    ws.events.on('settings', (s) => {
+      this.gridSel.value = String(s.laneGrid);
+      redraw();
+    });
+    ws.playback.events.on('seek', () => {
+      this.ensureVisible(ws.playback.time);
+      redraw();
+    });
+    ws.playback.events.on('state', (p) => (p ? this.loop() : redraw()));
+
+    this.canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    this.canvas.addEventListener('pointermove', (e) => this.onPointerMove(e));
+    this.canvas.addEventListener('pointerup', (e) => this.onPointerUp(e));
+    this.canvas.addEventListener('pointercancel', () => {
+      this.drag = null;
+      redraw();
+    });
+    this.canvas.addEventListener('pointerleave', () => {
+      this.hoverX = -1;
+      redraw();
+    });
+    this.canvas.addEventListener('dblclick', (e) => this.onDoubleClick(e));
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    this.element.addEventListener('keydown', (e) => this.onKey(e));
+  }
+
+  focus(): void {
+    this.element.focus();
+  }
+
+  // ================================================================ 状態
+
+  private get grid(): number {
+    return this.ws.settings.laneGrid;
+  }
+  private get zoom(): number {
+    return this.ws.settings.laneZoom;
+  }
+
+  private current(): { t: TimedChart; model: LaneModel } | null {
+    const doc = this.ws.active;
+    const t = this.ws.timing(doc);
+    if (!doc || !t) return null;
+    return { t, model: laneModel(t, doc.branch) };
+  }
+
+  private setTool(t: Tool) {
+    this.tool = t;
+    for (const [id, b] of this.toolBtns) b.classList.toggle('on', id === t);
+    this.canvas.style.cursor = t === 'select' ? 'default' : t === 'erase' ? 'not-allowed' : 'crosshair';
+  }
+
+  private clearSelection() {
+    this.selection.clear();
+    this.range = null;
+    this.rangeAnchor = null;
+    this.selEvent = null;
+  }
+
+  /** 編集の位置。再生位置がグリッドの上にあればそこ、なければいちばん近いグリッド */
+  private cursorPos(model: LaneModel): Pos | null {
+    const time = this.ws.playback.time;
+    if (this.cursor && model.byTm.has(this.cursor.tm) && Math.abs(model.timeAt(this.cursor) - time) < 0.5) return this.cursor;
+    return model.snap(time, this.grid);
+  }
+
+  private setCursor(model: LaneModel, p: Pos) {
+    this.cursor = p;
+    this.ws.seek(model.timeAt(p));
+  }
+
+  private x(time: number): number {
+    return LW + ((time - this.viewStart) * this.zoom) / 1000;
+  }
+  private time(x: number): number {
+    return this.viewStart + ((x - LW) * 1000) / this.zoom;
+  }
+
+  private ensureVisible(time: number) {
+    const span = ((this.w - LW) * 1000) / this.zoom;
+    if (this.ws.playback.isPlaying) return;
+    if (time < this.viewStart + span * 0.05 || time > this.viewStart + span * 0.95) this.viewStart = time - span * 0.25;
+  }
+
+  private row(id: LaneId): Row {
+    return this.rows.find((r) => r.id === id)!;
+  }
+  private rowAt(y: number): Row | null {
+    return this.rows.find((r) => y >= r.y && y < r.y + r.h) ?? null;
+  }
+
+  // ================================================================ 描画
+
+  private resize() {
+    const wrap = this.canvas.parentElement!;
+    const r = wrap.getBoundingClientRect();
+    this.dpr = window.devicePixelRatio || 1;
+    this.w = Math.max(1, Math.floor(r.width));
+    this.h = Math.max(1, Math.floor(r.height));
+    this.canvas.width = Math.floor(this.w * this.dpr);
+    this.canvas.height = Math.floor(this.h * this.dpr);
+    this.canvas.style.width = `${this.w}px`;
+    this.canvas.style.height = `${this.h}px`;
+    this.layoutRows();
+    this.draw();
+  }
+
+  private layoutRows() {
+    const small = 20;
+    const defs: [LaneId, string, number][] = [
+      ['ruler', '小節', 20],
+      ['bpm', 'BPM', small],
+      ['measure', '拍子', small],
+      ['scroll', 'SCROLL', small],
+      ['gimmick', 'その他', small],
+      ['gogo', 'ゴーゴー', 14],
+      ['barline', '小節線', 14],
+      ['notes', 'ノーツ', 0],
+      ['lyric', '歌詞', small],
+    ];
+    const fixed = defs.reduce((a, d) => a + d[2], 0);
+    const notesH = Math.max(48, this.h - fixed);
+    let y = 0;
+    this.rows = defs.map(([id, label, h]) => {
+      const r = { id, label, y, h: id === 'notes' ? notesH : h };
+      y += r.h;
+      return r;
+    });
+  }
+
+  invalidate(): void {
+    if (this.queued || this.looping) return;
+    this.queued = true;
+    requestAnimationFrame(() => {
+      this.queued = false;
+      this.draw();
+    });
+  }
+
+  private loop() {
+    if (this.looping) return;
+    this.looping = true;
+    const step = () => {
+      this.draw();
+      if (this.ws.playback.isPlaying) requestAnimationFrame(step);
+      else {
+        this.looping = false;
+        this.draw();
+      }
+    };
+    requestAnimationFrame(step);
+  }
+
+  private draw() {
+    if (this.w <= 1 || this.rows.length === 0) return;
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = COL.bg;
+    ctx.fillRect(0, 0, this.w, this.h);
+    const cur = this.current();
+    const playing = this.ws.playback.isPlaying;
+    const now = this.ws.playback.time;
+    const span = ((this.w - LW) * 1000) / this.zoom;
+    if (playing && this.ws.settings.followPlayback) this.viewStart = now - span * 0.2;
+
+    // レーンの背景
+    this.rows.forEach((r, i) => {
+      ctx.fillStyle = r.id === 'notes' ? COL.notesBg : i % 2 ? COL.laneB : COL.laneA;
+      ctx.fillRect(LW, r.y, this.w - LW, r.h);
+    });
+
+    if (cur) {
+      const { t, model } = cur;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(LW, 0, this.w - LW, this.h);
+      ctx.clip();
+      this.drawGrid(model);
+      this.drawRange(model);
+      this.drawEvents(t, model);
+      this.drawNotes(model);
+      this.drawCursor(model, now, playing);
+      ctx.restore();
+      this.updateInfo(model, now);
+    } else {
+      this.info.textContent = '';
+    }
+
+    // 左の見出し
+    ctx.fillStyle = COL.head;
+    ctx.fillRect(0, 0, LW, this.h);
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    for (const r of this.rows) {
+      ctx.fillStyle = r.id === 'notes' ? COL.text : COL.text2;
+      ctx.fillText(r.label, 6, r.y + r.h / 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(0, r.y + r.h - 1, this.w, 1);
+    }
+    if (!cur) {
+      ctx.fillStyle = COL.text2;
+      ctx.textAlign = 'center';
+      ctx.fillText('tja を開くと、ここでノーツや命令を直接編集できます', (this.w + LW) / 2, this.h / 2);
+    }
+  }
+
+  private visibleMeasures(model: LaneModel): [number, number] {
+    const t0 = this.time(LW);
+    const t1 = this.time(this.w);
+    const ms = model.measures;
+    let a = 0;
+    while (a < ms.length && ms[a].end < t0) a++;
+    let b = a;
+    while (b < ms.length && ms[b].start <= t1) b++;
+    return [Math.max(0, a - 1), b];
+  }
+
+  private drawGrid(model: LaneModel) {
+    const ctx = this.ctx;
+    const [a, b] = this.visibleMeasures(model);
+    const ruler = this.row('ruler');
+    const top = ruler.y + ruler.h;
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    let lastLabelX = -1e9;
+    for (let i = a; i < b; i++) {
+      const m = model.measures[i];
+      const step = model.gridStep(m, this.grid);
+      const count = model.gridCount(m, this.grid);
+      const qStep = model.gridStep(m, 4);
+      const pxPerMeasure = ((m.end - m.start) * this.zoom) / 1000;
+      // グリッド線
+      if (pxPerMeasure / count >= 4) {
+        for (let k = 1; k < count; k++) {
+          const pos = { n: k * step.n, d: step.d };
+          const isBeat = (pos.n * qStep.d) % (qStep.n * pos.d) === 0;
+          const x = Math.round(this.x(model.timeAt({ tm: m.tm, pos }))) + 0.5;
+          ctx.fillStyle = isBeat ? COL.beat : COL.grid;
+          ctx.fillRect(x, top, 1, this.h - top);
+        }
+      } else if (pxPerMeasure / model.gridCount(m, 4) >= 4) {
+        for (let k = 1; k < model.gridCount(m, 4); k++) {
+          const x = Math.round(this.x(model.timeAt({ tm: m.tm, pos: { n: k * qStep.n, d: qStep.d } }))) + 0.5;
+          ctx.fillStyle = COL.beat;
+          ctx.fillRect(x, top, 1, this.h - top);
+        }
+      }
+      // 小節線と番号
+      const x = Math.round(this.x(m.start));
+      ctx.fillStyle = COL.measure;
+      ctx.fillRect(x, 0, 1, this.h);
+      if (x - lastLabelX > 28) {
+        ctx.fillStyle = COL.text;
+        ctx.fillText(String(m.no), x + 4, ruler.y + ruler.h / 2);
+        lastLabelX = x;
+      }
+    }
+  }
+
+  private drawRange(model: LaneModel) {
+    const ctx = this.ctx;
+    const d = this.drag;
+    let x0: number | null = null;
+    let x1 = 0;
+    if (d?.k === 'box' && d.moved) {
+      x0 = Math.min(d.x0, d.x1);
+      x1 = Math.max(d.x0, d.x1);
+    } else if (this.range) {
+      x0 = this.x(model.timeAt(this.range.a));
+      x1 = this.x(model.timeAt(this.range.b));
+    }
+    if (x0 === null) return;
+    const ruler = this.row('ruler');
+    ctx.fillStyle = COL.sel;
+    ctx.fillRect(x0, ruler.y + ruler.h, Math.max(1, x1 - x0), this.h);
+  }
+
+  private drawEvents(t: TimedChart, model: LaneModel) {
+    const ctx = this.ctx;
+    const t0 = this.time(LW) - 2000;
+    const t1 = this.time(this.w) + 50;
+    const evs = model.events;
+    // ゴーゴーと小節線OFFの帯
+    const gogo = this.row('gogo');
+    const bar = this.row('barline');
+    let gStart: number | null = null;
+    let bStart: number | null = null;
+    const band = (r: Row, a: number, b: number, color: string) => {
+      if (b < t0 || a > t1) return;
+      ctx.fillStyle = color;
+      ctx.fillRect(this.x(a), r.y + 2, Math.max(2, this.x(b) - this.x(a)), r.h - 4);
+    };
+    for (const e of evs) {
+      if (e.type === 'gogostart' && gStart === null) gStart = e.time;
+      else if (e.type === 'gogoend' && gStart !== null) {
+        band(gogo, gStart, e.time, COL.gogo);
+        gStart = null;
+      } else if (e.type === 'barlineoff' && bStart === null) bStart = e.time;
+      else if (e.type === 'barlineon' && bStart !== null) {
+        band(bar, bStart, e.time, COL.barOff);
+        bStart = null;
+      }
+    }
+    if (gStart !== null) band(gogo, gStart, t.endTime, COL.gogo);
+    if (bStart !== null) band(bar, bStart, t.endTime, COL.barOff);
+
+    // 最初のBPM（ヘッダー）
+    const br = this.row('bpm');
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    if (model.measures.length) {
+      const x = this.x(model.measures[0].start);
+      if (x > LW - 60) {
+        ctx.fillStyle = COL.text2;
+        ctx.fillText(`(${fmt(t.initialBpm)})`, x + 3, br.y + br.h / 2);
+      }
+    }
+    // 命令の印
+    let lo = 0;
+    let hi = evs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (evs[mid].time < t0) lo = mid + 1;
+      else hi = mid;
+    }
+    const lastX = new Map<LaneId, number>();
+    for (let i = lo; i < evs.length && evs[i].time <= t1; i++) {
+      const e = evs[i];
+      const lane = laneOfEvent(e);
+      const r = this.row(lane);
+      const x = this.x(e.time);
+      const selected = this.selEvent === e.line;
+      const color = lane === 'gogo' ? '#f2a04a' : lane === 'barline' ? '#cfcfd8' : lane === 'gimmick' ? '#c58cf0' : lane === 'lyric' ? '#9ad08a' : '#7fc8f0';
+      ctx.fillStyle = selected ? '#ffffff' : color;
+      ctx.fillRect(Math.round(x), r.y + 2, 2, r.h - 4);
+      if (r.h >= 18 || lane === 'lyric') {
+        const label = eventLabel(e);
+        const lx = Math.max(x + 4, (lastX.get(lane) ?? -1e9) + 4);
+        ctx.fillStyle = selected ? '#ffffff' : COL.text;
+        ctx.fillText(label, lx, r.y + r.h / 2);
+        lastX.set(lane, lx + ctx.measureText(label).width);
+      }
+      if (selected) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.strokeRect(Math.round(x) - 2.5, r.y + 1.5, 6, r.h - 3);
+      }
+    }
+  }
+
+  private noteRadius(): [number, number] {
+    const nr = this.row('notes');
+    const r = Math.max(5, Math.min(13, nr.h * 0.22, (this.zoom / 1000) * 60));
+    return [r, r * 1.4];
+  }
+
+  private drawNotes(model: LaneModel) {
+    const ctx = this.ctx;
+    const nr = this.row('notes');
+    const cy = nr.y + nr.h / 2;
+    const [rs, rb] = this.noteRadius();
+    const t0 = this.time(LW - rb * 2);
+    const t1 = this.time(this.w + rb * 2);
+    const notes = model.notes;
+    const tn = model.t.notes;
+    const moveDelta = this.drag?.k === 'move' && this.drag.moved ? this.drag.delta : null;
+
+    // 連打の帯（頭が画面より左にあるものも）
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      if (n.endIdx < 0) continue;
+      const end = tn[n.endIdx];
+      if (end.time < t0 || n.time > t1) continue;
+      let endTime = end.time;
+      if (this.drag?.k === 'rollEnd' && this.drag.head === i && this.drag.target) endTime = model.timeAt(this.drag.target);
+      const x0 = this.x(n.time);
+      const x1 = this.x(endTime);
+      const big = n.kind === NoteKind.RollBig;
+      const r = big ? rb : rs;
+      ctx.fillStyle = n.kind === NoteKind.Balloon || n.kind === NoteKind.Kusudama ? 'rgba(245,127,23,0.45)' : 'rgba(246,192,24,0.55)';
+      ctx.fillRect(x0, cy - r * 0.75, Math.max(0, x1 - x0), r * 1.5);
+      ctx.fillStyle = COL.roll;
+      ctx.fillRect(x1 - 1.5, cy - r * 0.75, 3, r * 1.5);
+    }
+    // ノーツ（後ろから描いて、前のノーツが上に来るように）
+    const [a, b] = model.noteRange(t0, t1);
+    const step = b - a > 4000 ? Math.ceil((b - a) / 4000) : 1;
+    for (let i = b - 1; i >= a; i -= step) {
+      const n = notes[i];
+      if (n.kind === NoteKind.Blank || n.kind === NoteKind.RollEnd) continue;
+      const key = posKey(notePos(n));
+      const sel = this.selection.has(key);
+      this.drawNote(n, this.x(n.time), cy, rs, rb, sel, 1);
+    }
+    // 移動中の影
+    if (moveDelta) {
+      for (const key of this.selection) {
+        const i = model.byKey.get(key);
+        if (i === undefined) continue;
+        const n = notes[i];
+        const w = model.wholeOf(notePos(n));
+        const p = w && model.posOfWhole(fracAdd(w, moveDelta));
+        if (!p) continue;
+        this.drawNote(n, this.x(model.timeAt(p)), cy, rs, rb, true, 0.55);
+      }
+    }
+    // 新しい連打の影
+    if (this.drag?.k === 'rollNew') {
+      const d = this.drag;
+      const x0 = this.x(model.timeAt(d.head));
+      const x1 = d.end ? this.x(model.timeAt(d.end)) : x0;
+      ctx.globalAlpha = 0.6;
+      ctx.fillStyle = d.ch === '7' ? COL.balloon : COL.roll;
+      ctx.fillRect(x0, cy - rs * 0.75, Math.max(2, x1 - x0), rs * 1.5);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private drawNote(n: TimedNote, x: number, cy: number, rs: number, rb: number, sel: boolean, alpha: number) {
+    const ctx = this.ctx;
+    let color: string;
+    let r = rs;
+    switch (n.kind) {
+      case NoteKind.Don:
+      case NoteKind.DonHand:
+        color = COL.don;
+        if (n.kind === NoteKind.DonHand) r = rb;
+        break;
+      case NoteKind.DonBig:
+        color = COL.don;
+        r = rb;
+        break;
+      case NoteKind.Ka:
+      case NoteKind.KaHand:
+        color = COL.ka;
+        if (n.kind === NoteKind.KaHand) r = rb;
+        break;
+      case NoteKind.KaBig:
+        color = COL.ka;
+        r = rb;
+        break;
+      case NoteKind.Roll:
+        color = COL.roll;
+        break;
+      case NoteKind.RollBig:
+        color = COL.roll;
+        r = rb;
+        break;
+      case NoteKind.Balloon:
+      case NoteKind.Kusudama:
+        color = COL.balloon;
+        r = n.kind === NoteKind.Kusudama ? rb : rs;
+        break;
+      default:
+        color = COL.other;
+    }
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(x, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = sel ? 2.5 : 1.5;
+    ctx.strokeStyle = sel ? '#ffffff' : 'rgba(0,0,0,0.55)';
+    ctx.stroke();
+    if (sel) {
+      ctx.beginPath();
+      ctx.arc(x, cy, r + 3, 0, Math.PI * 2);
+      ctx.strokeStyle = COL.cursor;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    if ((n.kind === NoteKind.Balloon || n.kind === NoteKind.Kusudama) && r >= 7) {
+      ctx.fillStyle = '#fff';
+      ctx.font = `bold ${Math.round(r * 0.9)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(n.balloon), x, cy + 0.5);
+      ctx.textAlign = 'left';
+    } else if (n.kind > NoteKind.Kusudama && r >= 7) {
+      ctx.fillStyle = '#fff';
+      ctx.font = `bold ${Math.round(r * 0.9)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(n.ch, x, cy + 0.5);
+      ctx.textAlign = 'left';
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawCursor(model: LaneModel, now: number, playing: boolean) {
+    const ctx = this.ctx;
+    const ruler = this.row('ruler');
+    if (!playing) {
+      const p = this.cursorPos(model);
+      if (p) {
+        const x = Math.round(this.x(model.timeAt(p))) + 0.5;
+        ctx.fillStyle = COL.cursor;
+        ctx.fillRect(x - 1, 0, 2, this.h);
+        ctx.beginPath();
+        ctx.moveTo(x - 6, ruler.y);
+        ctx.lineTo(x + 6, ruler.y);
+        ctx.lineTo(x, ruler.y + 8);
+        ctx.fill();
+      }
+    }
+    const x = Math.round(this.x(now)) + 0.5;
+    ctx.fillStyle = playing ? COL.playhead : 'rgba(255,225,74,0.5)';
+    ctx.fillRect(x - (playing ? 1 : 0), 0, playing ? 2 : 1, this.h);
+    // マウスの位置のグリッド（ペンのとき）
+    if (!playing && this.hoverX >= LW && this.tool !== 'select' && this.tool !== 'erase' && !this.drag) {
+      const p = model.snap(this.time(this.hoverX), this.grid);
+      if (p) {
+        const nr = this.row('notes');
+        const hx = this.x(model.timeAt(p));
+        ctx.globalAlpha = 0.35;
+        ctx.beginPath();
+        const [rs, rb] = this.noteRadius();
+        ctx.arc(hx, nr.y + nr.h / 2, this.tool === '3' || this.tool === '4' || this.tool === '6' ? rb : rs, 0, Math.PI * 2);
+        ctx.fillStyle = this.tool === '1' || this.tool === '3' ? COL.don : this.tool === '2' || this.tool === '4' ? COL.ka : this.tool === '7' ? COL.balloon : COL.roll;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  private updateInfo(model: LaneModel, now: number) {
+    const p = this.cursorPos(model);
+    const parts: string[] = [];
+    if (p) {
+      const m = model.byTm.get(p.tm)!;
+      // 小節の中の位置を「グリッドの何番目」で
+      const step = model.gridStep(m, this.grid);
+      const k = (p.pos.n * step.d) / (p.pos.d * step.n);
+      const kk = Number.isInteger(k) ? `${k + 1}/${model.gridCount(m, this.grid)}` : `${p.pos.n}/${p.pos.d}`;
+      parts.push(`小節 ${m.no}・${kk}`);
+    }
+    parts.push(formatTime(now));
+    if (this.selection.size) parts.push(`選択 ${this.selection.size}`);
+    const s = parts.join('　');
+    if (this.info.textContent !== s) this.info.textContent = s;
+  }
+
+  // ================================================================ 当たり判定
+
+  private noteAtX(model: LaneModel, x: number): number {
+    const [, rb] = this.noteRadius();
+    const [a, b] = model.noteRange(this.time(x - rb), this.time(x + rb));
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = a; i < b; i++) {
+      const n = model.notes[i];
+      if (n.kind === NoteKind.Blank || n.kind === NoteKind.RollEnd) continue;
+      const d = Math.abs(this.x(n.time) - x);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  /** 連打の終わりの近く（つかんで長さを変える） */
+  private rollEndAtX(model: LaneModel, x: number): number {
+    const tn = model.t.notes;
+    for (let i = 0; i < model.notes.length; i++) {
+      const n = model.notes[i];
+      if (n.endIdx < 0) continue;
+      if (Math.abs(this.x(tn[n.endIdx].time) - x) <= 6) return i;
+    }
+    return -1;
+  }
+
+  /** 連打の帯の上（頭のノーツの番号） */
+  private rollBodyAtX(model: LaneModel, x: number): number {
+    const tn = model.t.notes;
+    const time = this.time(x);
+    for (let i = 0; i < model.notes.length; i++) {
+      const n = model.notes[i];
+      if (n.endIdx >= 0 && n.time <= time && tn[n.endIdx].time >= time) return i;
+    }
+    return -1;
+  }
+
+  private eventAt(model: LaneModel, lane: LaneId, x: number): TimedEvent | null {
+    let best: TimedEvent | null = null;
+    let bestD = 9;
+    const t0 = this.time(x - 9);
+    const t1 = this.time(x + 9);
+    for (const e of model.events) {
+      if (e.time < t0) continue;
+      if (e.time > t1) break;
+      if (laneOfEvent(e) !== lane) continue;
+      const d = Math.abs(this.x(e.time) - x);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  // ================================================================ マウス
+
+  private pt(e: PointerEvent | MouseEvent | WheelEvent) {
+    const r = this.canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  private onPointerDown(e: PointerEvent) {
+    this.element.focus();
+    this.closePopover();
+    const cur = this.current();
+    const { x, y } = this.pt(e);
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+      this.drag = { k: 'pan', x0: x, v0: this.viewStart };
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (!cur || x < LW) return;
+    const { model } = cur;
+    const row = this.rowAt(y);
+    if (!row) return;
+    const time = this.time(x);
+    if (this.ws.playback.isPlaying && row.id !== 'ruler') this.ws.playback.pause();
+    this.canvas.setPointerCapture(e.pointerId);
+
+    if (row.id === 'ruler') {
+      this.cursor = null;
+      this.drag = { k: 'scrub' };
+      this.ws.seek(time);
+      return;
+    }
+
+    if (row.id !== 'notes') {
+      const ev = this.eventAt(model, row.id, x);
+      this.selection.clear();
+      this.range = null;
+      if (ev) {
+        this.selEvent = ev.line;
+        this.invalidate();
+        return;
+      }
+      this.selEvent = null;
+      const p = model.snap(time, this.grid);
+      if (p) this.setCursor(model, p);
+      return;
+    }
+
+    // ---- ノーツのレーン
+    this.selEvent = null;
+    if (e.button === 2) {
+      const i = this.noteAtX(model, x);
+      if (i >= 0) this.deleteNotes(model, [i]);
+      this.drag = null;
+      return;
+    }
+    const tool = this.tool;
+    if (tool === 'erase') {
+      const d: Drag = { k: 'erase', done: new Set() };
+      this.drag = d;
+      this.eraseAt(model, x, d.done);
+      return;
+    }
+    if (tool === 'select') {
+      const re = this.rollEndAtX(model, x);
+      const i = this.noteAtX(model, x);
+      if (re >= 0 && (i < 0 || Math.abs(this.x(model.notes[i].time) - x) > 4)) {
+        this.drag = { k: 'rollEnd', head: re, target: null };
+        return;
+      }
+      const hit = i >= 0 ? i : this.rollBodyAtX(model, x);
+      if (hit >= 0) {
+        const n = model.notes[hit];
+        const key = posKey(notePos(n));
+        if (e.shiftKey || e.ctrlKey || e.metaKey) {
+          if (this.selection.has(key) && (e.ctrlKey || e.metaKey)) this.selection.delete(key);
+          else this.selection.add(key);
+        } else if (!this.selection.has(key)) {
+          this.selection.clear();
+          this.selection.add(key);
+          this.range = null;
+        }
+        const w = model.wholeOf(notePos(n));
+        if (w) this.drag = { k: 'move', anchorW: w, x0: x, delta: null, moved: false };
+        this.invalidate();
+        return;
+      }
+      this.drag = { k: 'box', x0: x, t0: time, x1: x, add: e.shiftKey || e.ctrlKey || e.metaKey, moved: false };
+      return;
+    }
+    // ペン
+    const p = model.snap(time, this.grid);
+    if (!p) return;
+    if (tool === '5' || tool === '6' || tool === '7') {
+      this.drag = { k: 'rollNew', ch: tool, head: p, end: null };
+      this.invalidate();
+      return;
+    }
+    const i = model.noteAt(p);
+    if (i >= 0 && model.notes[i].ch === tool) this.deleteNotes(model, [i]);
+    else this.placeNotes(model, [{ p, ch: tool }]);
+    this.drag = null;
+  }
+
+  private onPointerMove(e: PointerEvent) {
+    const { x } = this.pt(e);
+    this.hoverX = x;
+    const d = this.drag;
+    const cur = this.current();
+    if (!d || !cur) {
+      if (this.tool !== 'select') this.invalidate();
+      return;
+    }
+    const { model } = cur;
+    const time = this.time(x);
+    switch (d.k) {
+      case 'pan':
+        this.viewStart = d.v0 - ((x - d.x0) * 1000) / this.zoom;
+        break;
+      case 'scrub':
+        this.ws.seek(time);
+        break;
+      case 'box':
+        d.x1 = x;
+        if (Math.abs(x - d.x0) > 3) d.moved = true;
+        break;
+      case 'move': {
+        if (Math.abs(x - d.x0) > 4) d.moved = true;
+        const p = model.snap(time, this.grid);
+        const w = p && model.wholeOf(p);
+        d.delta = w ? fracSub(w, d.anchorW) : null;
+        break;
+      }
+      case 'rollEnd': {
+        const p = model.snap(time, this.grid);
+        const head = model.notes[d.head];
+        if (p && model.cmp(p, notePos(head)) > 0) d.target = p;
+        break;
+      }
+      case 'rollNew': {
+        const p = model.snap(time, this.grid);
+        if (p && model.cmp(p, d.head) > 0) d.end = p;
+        break;
+      }
+      case 'erase':
+        this.eraseAt(model, x, d.done);
+        break;
+    }
+    this.invalidate();
+  }
+
+  private onPointerUp(e: PointerEvent) {
+    const d = this.drag;
+    this.drag = null;
+    const cur = this.current();
+    if (!d || !cur) return this.invalidate();
+    const { model } = cur;
+    const { x } = this.pt(e);
+    switch (d.k) {
+      case 'box': {
+        if (!d.moved) {
+          if (!d.add) this.clearSelection();
+          const p = model.snap(this.time(x), this.grid);
+          if (p) this.setCursor(model, p);
+          break;
+        }
+        const ta = this.time(Math.min(d.x0, d.x1));
+        const tb = this.time(Math.max(d.x0, d.x1));
+        if (!d.add) this.selection.clear();
+        const [a, b] = model.noteRange(ta, tb);
+        for (let i = a; i < b; i++) {
+          const n = model.notes[i];
+          if (n.kind !== NoteKind.Blank && n.kind !== NoteKind.RollEnd) this.selection.add(posKey(notePos(n)));
+        }
+        const pa = model.snap(ta, this.grid);
+        const pb = model.snap(tb, this.grid);
+        this.range = pa && pb ? { a: pa, b: pb } : null;
+        break;
+      }
+      case 'move':
+        if (d.moved && d.delta && d.delta.n !== 0) this.moveSelection(model, d.delta);
+        break;
+      case 'rollEnd':
+        if (d.target) {
+          const head = model.notes[d.head];
+          const end = model.t.notes[head.endIdx];
+          this.commit(model, { notes: [{ p: notePos(end), ch: '0' }, { p: d.target, ch: '8' }] });
+        }
+        break;
+      case 'rollNew': {
+        const end = d.end ?? model.step(d.head, this.grid, 1);
+        this.placeRoll(model, d.ch, d.head, end);
+        break;
+      }
+      case 'erase':
+        if (d.done.size) {
+          const idx = [...d.done].map((k) => model.byKey.get(k)!).filter((i) => i !== undefined);
+          this.deleteNotes(model, idx);
+        }
+        break;
+    }
+    this.invalidate();
+  }
+
+  private eraseAt(model: LaneModel, x: number, done: Set<string>) {
+    const i = this.noteAtX(model, x);
+    if (i < 0) return;
+    const k = posKey(notePos(model.notes[i]));
+    if (done.has(k)) return;
+    done.add(k);
+    this.selection.add(k);
+    this.invalidate();
+  }
+
+  private onDoubleClick(e: MouseEvent) {
+    const cur = this.current();
+    if (!cur) return;
+    const { model, t } = cur;
+    const { x, y } = this.pt(e);
+    const row = this.rowAt(y);
+    if (!row || x < LW) return;
+    if (row.id === 'notes') {
+      // 風船の打数を変える
+      const i = this.noteAtX(model, x);
+      const n = i >= 0 ? model.notes[i] : null;
+      if (n && n.balloonIndex >= 0) {
+        void this.ask('風船の打数', String(n.balloon), x, row.y).then((v) => {
+          const num = Number(v);
+          if (v === null || !Number.isInteger(num) || num < 1) return;
+          this.commit(model, { balloonSet: [{ index: n.balloonIndex, value: num }] });
+        });
+      }
+      return;
+    }
+    if (row.id === 'ruler') return;
+    const ev = this.eventAt(model, row.id, x);
+    if (ev) {
+      this.editEvent(model, ev, x, row.y);
+      return;
+    }
+    const p = model.snap(this.time(x), this.grid);
+    if (!p) return;
+    this.setCursor(model, p);
+    const kind = ({ bpm: 'bpm', measure: 'measure', scroll: 'scroll', gimmick: 'delay', gogo: 'gogo', barline: 'barline', lyric: 'lyric' } as const)[row.id];
+    if (kind) void this.insertCommand(model, t, kind, p, x, row.y);
+  }
+
+  private onWheel(e: WheelEvent) {
+    e.preventDefault();
+    const { x } = this.pt(e);
+    if (e.ctrlKey || e.metaKey) {
+      const tx = this.time(x);
+      const z = Math.max(20, Math.min(4000, this.zoom * Math.pow(1.0015, -e.deltaY)));
+      this.ws.settings.laneZoom = z;
+      this.viewStart = tx - ((x - LW) * 1000) / z;
+      this.queueZoomSave();
+    } else {
+      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      const unit = e.deltaMode === 1 ? 40 : 1;
+      this.viewStart += (d * unit * 1000) / this.zoom;
+    }
+    this.invalidate();
+  }
+
+  private zoomTimer = 0;
+  private queueZoomSave() {
+    clearTimeout(this.zoomTimer);
+    this.zoomTimer = window.setTimeout(() => this.ws.updateSettings({ laneZoom: this.ws.settings.laneZoom }), 400);
+  }
+
+  // ================================================================ キー
+
+  private onKey(e: KeyboardEvent) {
+    if (e.target !== this.element) return;
+    const cur = this.current();
+    const mod = e.ctrlKey || e.metaKey;
+    const code = e.code;
+    const handled = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    // グリッド
+    if (!mod && !e.altKey && (code === 'ArrowUp' || code === 'ArrowDown')) {
+      handled();
+      const i = GRIDS.indexOf(this.grid as (typeof GRIDS)[number]);
+      const j = Math.max(0, Math.min(GRIDS.length - 1, (i < 0 ? 3 : i) + (code === 'ArrowUp' ? 1 : -1)));
+      this.ws.updateSettings({ laneGrid: GRIDS[j] });
+      return;
+    }
+    if (!cur) return;
+    const { model, t } = cur;
+    const p = this.cursorPos(model);
+
+    // カーソル移動
+    if (code === 'ArrowLeft' || code === 'ArrowRight') {
+      if (!p) return;
+      handled();
+      const dir = code === 'ArrowRight' ? 1 : -1;
+      const np = mod ? model.stepMeasure(p, dir) : model.step(p, this.grid, dir);
+      if (e.shiftKey) {
+        this.rangeAnchor ??= p;
+        this.setRange(model, this.rangeAnchor, np);
+      } else if (!e.altKey) {
+        this.rangeAnchor = null;
+      }
+      this.setCursor(model, np);
+      return;
+    }
+
+    if (mod && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'a') {
+        handled();
+        this.selection.clear();
+        for (const n of model.notes) if (n.kind !== NoteKind.Blank && n.kind !== NoteKind.RollEnd) this.selection.add(posKey(notePos(n)));
+        this.invalidate();
+      } else if (k === 'c' || k === 'x') {
+        handled();
+        this.copy(model);
+        if (k === 'x') this.deleteNotes(model, this.selectedIndices(model, true));
+      } else if (k === 'v') {
+        handled();
+        if (p) this.paste(model, p);
+      }
+      return;
+    }
+
+    if (e.altKey) {
+      const map: Record<string, CmdKind> = { KeyB: 'bpm', KeyM: 'measure', KeyS: 'scroll', KeyW: 'delay', KeyG: 'gogo', KeyN: 'barline', KeyY: 'lyric' };
+      const kind = map[code];
+      if (kind && p) {
+        handled();
+        void this.insertCommand(model, t, kind, p, this.x(model.timeAt(p)), this.row(kind === 'lyric' ? 'lyric' : 'bpm').y);
+      }
+      return;
+    }
+
+    if (code === 'Escape') {
+      handled();
+      this.clearSelection();
+      this.invalidate();
+      return;
+    }
+    if (code === 'Delete' || code === 'Backspace') {
+      handled();
+      if (this.selEvent !== null) {
+        const line = this.selEvent;
+        this.selEvent = null;
+        this.commit(model, { lineEdits: [deleteCommandLine(this.ws.active!.lines, line)] });
+      } else if (this.selection.size) this.deleteNotes(model, this.selectedIndices(model, true));
+      else if (p) {
+        const i = model.noteAt(p);
+        if (i >= 0) this.deleteNotes(model, [i]);
+        if (code === 'Backspace') this.setCursor(model, model.step(p, this.grid, -1));
+      }
+      return;
+    }
+
+    // ノーツを置く: D F J K = ドン、E R U I = カッ（Shift で大きい音符）
+    const DON = ['KeyD', 'KeyF', 'KeyJ', 'KeyK'];
+    const KA = ['KeyE', 'KeyR', 'KeyU', 'KeyI'];
+    let ch: string | null = null;
+    if (DON.includes(code)) ch = e.shiftKey ? '3' : '1';
+    else if (KA.includes(code)) ch = e.shiftKey ? '4' : '2';
+    else if (/^(Digit|Numpad)[0-9]$/.test(code)) ch = code.slice(-1);
+    if (ch !== null && p) {
+      handled();
+      if (ch === '5' || ch === '6' || ch === '7' || ch === '9') {
+        const [a, b] = this.range && model.cmp(this.range.a, this.range.b) < 0 ? [this.range.a, this.range.b] : [p, null];
+        const end = b ?? (() => {
+          const w = model.wholeOf(a);
+          return (w && model.posOfWhole(fracAdd(w, { n: 1, d: 4 }))) ?? model.step(a, this.grid, 1);
+        })();
+        this.placeRoll(model, ch, a, end);
+        return;
+      }
+      if (ch === '8') return;
+      if (ch === '0') {
+        const i = model.noteAt(p);
+        if (i >= 0) this.deleteNotes(model, [i]);
+      } else this.placeNotes(model, [{ p, ch }]);
+      if (this.ws.settings.laneAdvance && !this.ws.playback.isPlaying) this.setCursor(this.current()!.model, model.step(p, this.grid, 1));
+      return;
+    }
+
+    switch (code) {
+      case 'KeyW': // ドン⇔カッ
+        handled();
+        this.transform(model, p, { '1': '2', '2': '1', '3': '4', '4': '3' });
+        return;
+      case 'KeyQ': // 大小
+        handled();
+        this.transform(model, p, { '1': '3', '3': '1', '2': '4', '4': '2', '5': '6', '6': '5', '7': '9', '9': '7' });
+        return;
+      case 'KeyH': // 左右反転
+        handled();
+        this.mirror(model);
+        return;
+      case 'Digit0':
+        return;
+    }
+    // ツールの切り替え（Tab で選択↔前のペン）
+    if (code === 'Tab' && !e.shiftKey) {
+      handled();
+      this.setTool(this.tool === 'select' ? '1' : 'select');
+    }
+  }
+
+  private setRange(model: LaneModel, a: Pos, b: Pos) {
+    const [x, y] = model.cmp(a, b) <= 0 ? [a, b] : [b, a];
+    this.range = { a: x, b: y };
+    this.selection.clear();
+    const t0 = model.timeAt(x);
+    const t1 = model.timeAt(y);
+    const [i0, i1] = model.noteRange(t0, t1 - 0.01);
+    for (let i = i0; i < i1; i++) {
+      const n = model.notes[i];
+      if (n.kind !== NoteKind.Blank && n.kind !== NoteKind.RollEnd) this.selection.add(posKey(notePos(n)));
+    }
+    this.invalidate();
+  }
+
+  // ================================================================ 編集
+
+  private ctxFor(model: LaneModel): EditContext | null {
+    const doc = this.ws.active;
+    if (!doc) return null;
+    return { lines: doc.lines, parsed: doc.parsed, section: model.t.section, chart: model.t.chart, model, opts: { width: this.ws.settings.newMeasureWidth } };
+  }
+
+  /** 書き換えを1回の操作として文章に入れる */
+  private commit(model: LaneModel, change: LaneChange): boolean {
+    const doc = this.ws.active;
+    const ctx = this.ctxFor(model);
+    if (!doc || !ctx) return false;
+    let edits;
+    try {
+      edits = buildLaneEdits(ctx, change);
+    } catch (err) {
+      if (err instanceof EditError) {
+        this.ws.toast(err.message, 'warn');
+        return false;
+      }
+      throw err;
+    }
+    if (edits.length === 0) return true;
+    const st = doc.state;
+    const changes = toOffsets((l) => st.doc.line(l + 1).from, edits).sort((a, b) => a.from - b.from || a.to - b.to);
+    doc.dispatch({ changes, userEvent: 'input.lane', annotations: isolateHistory.of('full') });
+    return true;
+  }
+
+  /** 選んだノーツの番号。withPartners なら連打の頭・終わりの相方も入れる */
+  private selectedIndices(model: LaneModel, withPartners: boolean): number[] {
+    const out = new Set<number>();
+    for (const k of this.selection) {
+      const i = model.byKey.get(k);
+      if (i !== undefined) out.add(i);
+    }
+    if (withPartners) this.addPartners(model, out);
+    return [...out];
+  }
+
+  private addPartners(model: LaneModel, set: Set<number>) {
+    const tn = model.t.notes;
+    for (const i of [...set]) {
+      const n = model.notes[i];
+      const partner = n.endIdx >= 0 ? tn[n.endIdx] : n.headIdx >= 0 ? tn[n.headIdx] : null;
+      if (partner) {
+        const j = model.byKey.get(posKey(notePos(partner)));
+        if (j !== undefined) set.add(j);
+      }
+    }
+  }
+
+  private placeNotes(model: LaneModel, places: NotePlace[]) {
+    // 連打の頭を上書きするときは、その終わりも消す
+    const extra: NotePlace[] = [];
+    for (const pl of places) {
+      const i = model.noteAt(pl.p);
+      if (i < 0) continue;
+      const s = new Set([i]);
+      this.addPartners(model, s);
+      for (const j of s) if (j !== i) extra.push({ p: notePos(model.notes[j]), ch: '0' });
+    }
+    this.commit(model, { notes: [...extra, ...places] });
+  }
+
+  private deleteNotes(model: LaneModel, idx: number[]) {
+    const set = new Set(idx);
+    this.addPartners(model, set);
+    if (set.size === 0) return;
+    const notes = [...set].map((i) => ({ p: notePos(model.notes[i]), ch: '0' }));
+    for (const i of set) this.selection.delete(posKey(notePos(model.notes[i])));
+    this.commit(model, { notes });
+  }
+
+  private placeRoll(model: LaneModel, ch: string, head: Pos, end: Pos) {
+    if (model.cmp(end, head) <= 0) return;
+    const notes: NotePlace[] = [];
+    // 間にあるノーツは消す
+    const t0 = model.timeAt(head);
+    const t1 = model.timeAt(end);
+    const [a, b] = model.noteRange(t0, t1);
+    const del = new Set<number>();
+    for (let i = a; i < b; i++) del.add(i);
+    const hi = model.noteAt(end);
+    if (hi >= 0) del.add(hi);
+    // 重なる連打・風船は消す（連打の中に連打は置けない）
+    const tn = model.t.notes;
+    model.notes.forEach((n, i) => {
+      if (n.endIdx >= 0 && n.time <= t1 && tn[n.endIdx].time >= t0) del.add(i);
+    });
+    this.addPartners(model, del);
+    for (const i of del) notes.push({ p: notePos(model.notes[i]), ch: '0' });
+    notes.push({ p: head, ch, balloon: DEFAULT_BALLOON });
+    notes.push({ p: end, ch: '8' });
+    this.commit(model, { notes });
+  }
+
+  private transform(model: LaneModel, p: Pos | null, map: Record<string, string>) {
+    let idx = this.selectedIndices(model, false);
+    if (idx.length === 0 && p) {
+      const i = model.noteAt(p);
+      if (i >= 0) idx = [i];
+    }
+    const notes: NotePlace[] = [];
+    for (const i of idx) {
+      const n = model.notes[i];
+      const to = map[n.ch];
+      if (to) notes.push({ p: notePos(n), ch: to, balloon: n.balloonIndex >= 0 ? n.balloon : undefined });
+    }
+    if (notes.length) this.commit(model, { notes });
+  }
+
+  /** 選んだ範囲を左右反転 */
+  private mirror(model: LaneModel) {
+    const idx = this.selectedIndices(model, true);
+    if (idx.length < 1) return;
+    const items = idx.map((i) => ({ n: model.notes[i], w: model.wholeOf(notePos(model.notes[i]))! }));
+    let lo = items[0].w;
+    let hi = items[0].w;
+    if (this.range) {
+      lo = model.wholeOf(this.range.a) ?? lo;
+      hi = model.wholeOf(this.range.b) ?? hi;
+      // 範囲の終わりは次のグリッドの頭なので、1目盛り手前を端にする
+      const last = model.step(this.range.b, this.grid, -1);
+      hi = model.wholeOf(last) ?? hi;
+    } else {
+      for (const it of items) {
+        if (fracCmp(it.w, lo) < 0) lo = it.w;
+        if (fracCmp(it.w, hi) > 0) hi = it.w;
+      }
+    }
+    const sum = fracAdd(lo, hi);
+    const notes: NotePlace[] = items.map((it) => ({ p: notePos(it.n), ch: '0' }));
+    const tn = model.t.notes;
+    const newSel: string[] = [];
+    for (const it of items) {
+      const n = it.n;
+      if (n.kind === NoteKind.RollEnd) continue;
+      let w = fracSub(sum, it.w);
+      if (n.endIdx >= 0) {
+        // 連打は頭と終わりを入れ替える
+        const end = tn[n.endIdx];
+        const we = model.wholeOf(notePos(end));
+        if (!we) continue;
+        w = fracSub(sum, we);
+        const pe = model.posOfWhole(fracSub(sum, it.w));
+        if (pe) notes.push({ p: pe, ch: '8' });
+      }
+      const p = model.posOfWhole(w);
+      if (!p) continue;
+      notes.push({ p, ch: n.ch, balloon: n.balloonIndex >= 0 ? n.balloon : undefined });
+      newSel.push(posKey(p));
+    }
+    if (this.commit(model, { notes })) this.selection = new Set(newSel);
+  }
+
+  private moveSelection(model: LaneModel, delta: Frac) {
+    const idx = this.selectedIndices(model, true);
+    const notes: NotePlace[] = idx.map((i) => ({ p: notePos(model.notes[i]), ch: '0' }));
+    const newSel: string[] = [];
+    for (const i of idx) {
+      const n = model.notes[i];
+      const w = model.wholeOf(notePos(n));
+      const p = w && model.posOfWhole(fracAdd(w, delta));
+      if (!p) {
+        this.ws.toast('譜面の外には移動できません', 'warn');
+        return;
+      }
+      notes.push({ p, ch: n.ch, balloon: n.balloonIndex >= 0 ? n.balloon : undefined });
+      if (n.kind !== NoteKind.RollEnd) newSel.push(posKey(p));
+    }
+    if (this.commit(model, { notes })) {
+      this.selection = new Set(newSel);
+      if (this.range) {
+        const a = model.wholeOf(this.range.a);
+        const b = model.wholeOf(this.range.b);
+        const pa = a && model.posOfWhole(fracAdd(a, delta));
+        const pb = b && model.posOfWhole(fracAdd(b, delta));
+        this.range = pa && pb ? { a: pa, b: pb } : null;
+      }
+    }
+  }
+
+  private copy(model: LaneModel) {
+    const idx = this.selectedIndices(model, true);
+    if (idx.length === 0) return;
+    const items = idx.map((i) => ({ n: model.notes[i], w: model.wholeOf(notePos(model.notes[i]))! })).filter((x) => x.w);
+    let base = items[0].w;
+    for (const it of items) if (fracCmp(it.w, base) < 0) base = it.w;
+    if (this.range) {
+      const ra = model.wholeOf(this.range.a);
+      if (ra && fracCmp(ra, base) < 0) base = ra;
+    }
+    clipboard = { items: items.map((it) => ({ w: fracSub(it.w, base), ch: it.n.ch, balloon: it.n.balloonIndex >= 0 ? it.n.balloon : undefined })) };
+    this.ws.toast(`${items.length}個のノーツをコピーしました`);
+  }
+
+  private paste(model: LaneModel, at: Pos) {
+    if (!clipboard) return;
+    const base = model.wholeOf(at);
+    if (!base) return;
+    const notes: NotePlace[] = [];
+    const newSel: string[] = [];
+    for (const it of clipboard.items) {
+      const p = model.posOfWhole(fracAdd(base, it.w));
+      if (!p) continue;
+      notes.push({ p, ch: it.ch, balloon: it.balloon });
+      if (it.ch !== '8') newSel.push(posKey(p));
+    }
+    if (this.commit(model, { notes })) {
+      this.selection = new Set(newSel);
+      this.range = null;
+    }
+  }
+
+  // ---------------------------------------------------------------- 命令
+
+  private async insertCommand(model: LaneModel, t: TimedChart, kind: CmdKind, p: Pos, x: number, y: number) {
+    const time = model.timeAt(p);
+    const before = stateAtTime(t, time - 0.01, model.branch);
+    const same = (types: TimedEventType[]) =>
+      model.events.find((e) => types.includes(e.type) && e.textMeasure === p.tm && fracCmp(e.divs ? { n: e.div, d: e.divs } : ZERO, p.pos) === 0);
+    const put = (text: string, at: Pos = p) => this.commit(model, { commands: [{ p: at, text }] });
+    const editExisting = (types: TimedEventType[]) => {
+      const ev = same(types);
+      if (ev) {
+        this.editEvent(model, ev, x, y);
+        return true;
+      }
+      return false;
+    };
+    switch (kind) {
+      case 'bpm': {
+        if (editExisting(['bpm'])) return;
+        const v = await this.ask('BPM', fmt(before.bpm), x, y);
+        if (v && isNum(v)) put(`#BPMCHANGE ${v.trim()}`);
+        return;
+      }
+      case 'scroll': {
+        if (editExisting(['scroll'])) return;
+        const v = await this.ask('SCROLL（複素数も可: 1+2i）', fmt(before.scrollRe) + (before.scrollIm ? `${before.scrollIm >= 0 ? '+' : ''}${fmt(before.scrollIm)}i` : ''), x, y);
+        if (v && v.trim()) put(`#SCROLL ${v.trim()}`);
+        return;
+      }
+      case 'delay': {
+        if (editExisting(['delay'])) return;
+        const v = await this.ask('DELAY（秒）', '0', x, y);
+        if (v && isNum(v)) put(`#DELAY ${v.trim()}`);
+        return;
+      }
+      case 'measure': {
+        const at: Pos = { tm: p.tm, pos: ZERO };
+        const ev = model.events.find((e) => e.type === 'measure' && e.textMeasure === p.tm && e.div === 0);
+        if (ev) return this.editEvent(model, ev, x, y);
+        const m = model.byTm.get(p.tm)!;
+        const v = await this.ask(`拍子（小節 ${m.no} の頭から）`, `${fmt(m.sigNum)}/${fmt(m.sigDen)}`, x, y);
+        if (v && /^\s*[\d.]+\s*\/\s*[\d.]+\s*$/.test(v)) put(`#MEASURE ${v.replace(/\s/g, '')}`, at);
+        if (p.pos.n !== 0) this.ws.toast('#MEASURE は小節の頭に入れました');
+        return;
+      }
+      case 'gogo': {
+        if (this.range && model.cmp(this.range.a, this.range.b) < 0) {
+          this.commit(model, { commands: [{ p: this.range.a, text: '#GOGOSTART' }, { p: this.range.b, text: '#GOGOEND' }] });
+          return;
+        }
+        put(before.gogo ? '#GOGOEND' : '#GOGOSTART');
+        return;
+      }
+      case 'barline': {
+        let off = false;
+        for (const e of model.events) {
+          if (e.time > time - 0.01) break;
+          if (e.type === 'barlineoff') off = true;
+          else if (e.type === 'barlineon') off = false;
+        }
+        put(off ? '#BARLINEON' : '#BARLINEOFF');
+        return;
+      }
+      case 'lyric': {
+        if (editExisting(['lyric'])) return;
+        const v = await this.ask('歌詞', '', x, y);
+        if (v !== null) put(`#LYRIC ${v}`);
+        return;
+      }
+    }
+  }
+
+  private editEvent(model: LaneModel, ev: TimedEvent, x: number, y: number) {
+    this.selEvent = ev.line;
+    this.invalidate();
+    const editable: TimedEventType[] = ['bpm', 'measure', 'scroll', 'hispeed', 'delay', 'lyric', 'other', 'sudden', 'jposscroll', 'direction', 'section', 'branchstart', 'levelhold'];
+    if (!editable.includes(ev.type) && ev.arg === '') {
+      this.ws.toast(`${ev.name} には値がありません（Delete で消せます）`);
+      return;
+    }
+    void this.ask(ev.name, ev.arg, x, y).then((v) => {
+      if (v === null || v === ev.arg) return;
+      const doc = this.ws.active;
+      if (!doc) return;
+      try {
+        this.commit(model, { lineEdits: [editCommandArg(doc.lines, ev.line, v.trim())] });
+      } catch (err) {
+        if (err instanceof EditError) this.ws.toast(err.message, 'warn');
+        else throw err;
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- 値の入力欄
+
+  private closePopover() {
+    this.popover?.remove();
+    this.popover = null;
+  }
+
+  /** 小さな入力欄を出す（Enter で決定、Esc でやめる） */
+  private ask(label: string, initial: string, x: number, y: number): Promise<string | null> {
+    this.closePopover();
+    return new Promise((resolve) => {
+      const box = document.createElement('form');
+      box.className = 'lane-popover';
+      const l = document.createElement('label');
+      l.textContent = label;
+      const input = document.createElement('input');
+      input.value = initial;
+      input.spellcheck = false;
+      const ok = document.createElement('button');
+      ok.type = 'submit';
+      ok.textContent = 'OK';
+      l.append(input);
+      box.append(l, ok);
+      const wrap = this.canvas.parentElement!;
+      box.style.left = `${Math.max(4, Math.min(x, this.w - 220))}px`;
+      box.style.top = `${Math.max(4, Math.min(y + 22, this.h - 60))}px`;
+      let done = false;
+      const finish = (v: string | null) => {
+        if (done) return;
+        done = true;
+        this.closePopover();
+        this.element.focus();
+        resolve(v);
+      };
+      box.addEventListener('submit', (e) => {
+        e.preventDefault();
+        finish(input.value);
+      });
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          finish(null);
+        }
+      });
+      input.addEventListener('blur', () => setTimeout(() => finish(null), 150));
+      wrap.append(box);
+      this.popover = box;
+      input.focus();
+      input.select();
+    });
+  }
+}
+
+type CmdKind = 'bpm' | 'measure' | 'scroll' | 'delay' | 'gogo' | 'barline' | 'lyric';
+
+const fmt = (v: number) => String(Math.round(v * 1000) / 1000);
+const isNum = (s: string) => s.trim() !== '' && Number.isFinite(Number(s.trim()));
+
+function eventLabel(e: TimedEvent): string {
+  switch (e.type) {
+    case 'bpm':
+      return e.arg || fmt(e.value);
+    case 'measure':
+      return e.arg;
+    case 'scroll':
+    case 'hispeed':
+      return e.arg;
+    case 'gogostart':
+      return 'GOGO';
+    case 'gogoend':
+      return 'END';
+    case 'barlineoff':
+      return 'OFF';
+    case 'barlineon':
+      return 'ON';
+    case 'lyric':
+      return e.arg;
+    case 'delay':
+      return `DELAY ${e.arg}`;
+    default:
+      return (e.name.replace(/^#/, '') + (e.arg ? ` ${e.arg}` : '')).slice(0, 24);
   }
 }
