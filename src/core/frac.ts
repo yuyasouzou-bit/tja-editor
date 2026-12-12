@@ -35,6 +35,9 @@ export const fracCmp = (a: Frac, b: Frac) => a.n * b.d - b.n * a.d;
 export const fracKey = (f: Frac) => `${f.n}/${f.d}`;
 export const fracAdd = (a: Frac, b: Frac) => frac(a.n * b.d + b.n * a.d, a.d * b.d);
 export const fracSub = (a: Frac, b: Frac) => frac(a.n * b.d - b.n * a.d, a.d * b.d);
+export const fracMul = (a: Frac, b: Frac) => frac(a.n * b.n, a.d * b.d);
+export const fracDiv = (a: Frac, b: Frac) => frac(a.n * b.d, a.d * b.n);
+export const ZERO: Frac = { n: 0, d: 1 };
 
 /** 小数を、分母が maxDen 以下の近い分数にする（連分数） */
 export function toFrac(x: number, maxDen = 3840, eps = 1e-7): Frac {

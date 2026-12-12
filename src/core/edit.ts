@@ -181,27 +181,26 @@ export function deleteCommandLine(lines: readonly string[], line: number): TextE
 
 export type BalloonOp = { insertAt: number; value: number } | { removeAt: number } | { setAt: number; value: number };
 
-/** そのコースの BALLOON（または BALLOONNOR など）を書き換える。ヘッダーが無ければ作る */
-export function editBalloonHeader(lines: readonly string[], section: CourseSection, key: string, op: BalloonOp, defaultValue = 5): TextEdit | null {
+/**
+ * そのコースの BALLOON（または BALLOONNOR など）の値の並びを fn で書き換える。
+ * コースにヘッダーが無ければ、globalValue（COURSE より前の BALLOON）を元にコースに作る。
+ * 並びが変わらなければ null（書き方の空白などはそのまま）。
+ */
+export function editBalloonList(
+  lines: readonly string[],
+  section: CourseSection,
+  key: string,
+  fn: (values: string[]) => string[],
+  globalValue?: string,
+): TextEdit | null {
   const items = section.headers.filter((h) => h.key.toUpperCase() === key);
   const h: HeaderItem | undefined = items[items.length - 1];
-  let values: string[] = [];
-  if (h) values = h.value.trim() === '' ? [] : h.value.split(',').map((v) => v.trim());
-  // 足りない分は既定の打数で埋める
-  const ensure = (n: number) => {
-    while (values.length < n) values.push(String(defaultValue));
-  };
-  if ('insertAt' in op) {
-    ensure(op.insertAt);
-    values.splice(op.insertAt, 0, String(op.value));
-  } else if ('removeAt' in op) {
-    if (op.removeAt >= values.length) return null;
-    values.splice(op.removeAt, 1);
-  } else {
-    ensure(op.setAt + 1);
-    values[op.setAt] = String(op.value);
-  }
-  const text = values.join(',');
+  const src = h ? h.value : (globalValue ?? '');
+  const values = src.trim() === '' ? [] : src.split(',').map((v) => v.trim());
+  const next = fn([...values]);
+  if (h && next.length === values.length && next.every((v, i) => v === values[i])) return null;
+  if (!h && next.length === 0) return null;
+  const text = next.join(',');
   if (h) {
     const raw = lines[h.line];
     const tk = lexLine(raw);
@@ -209,10 +208,29 @@ export function editBalloonHeader(lines: readonly string[], section: CourseSecti
     return { line: h.line, from: colon + 1, to: tk.codeEnd, insert: text };
   }
   // ヘッダーが無い: COURSE の行の下（無ければ #START の上）に作る
-  const after = section.courseLine >= 0 ? section.courseLine : -1;
+  const after = section.courseLine;
   if (after >= 0) return { line: after, from: lines[after].length, to: lines[after].length, insert: `\n${key}:${text}` };
   const start = section.charts[0]?.startLine ?? section.lineStart;
   return { line: start, from: 0, to: 0, insert: `${key}:${text}\n` };
+}
+
+/** 1つだけの操作（入れる・消す・変える） */
+export function editBalloonHeader(lines: readonly string[], section: CourseSection, key: string, op: BalloonOp, defaultValue = 5): TextEdit | null {
+  return editBalloonList(lines, section, key, (values) => {
+    const ensure = (n: number) => {
+      while (values.length < n) values.push(String(defaultValue));
+    };
+    if ('insertAt' in op) {
+      ensure(op.insertAt);
+      values.splice(op.insertAt, 0, String(op.value));
+    } else if ('removeAt' in op) {
+      if (op.removeAt < values.length) values.splice(op.removeAt, 1);
+    } else {
+      ensure(op.setAt + 1);
+      values[op.setAt] = String(op.value);
+    }
+    return values;
+  });
 }
 
 /** 行と列の編集を、文章全体での位置に直す（CodeMirror に渡す形） */

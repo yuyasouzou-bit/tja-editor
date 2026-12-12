@@ -22,7 +22,7 @@ const text = new TextPanel(ws, {
   focusPreview: () => preview.focus(),
 });
 preview = new PreviewPanel(ws);
-const lanes = new LanePanel();
+const lanes = new LanePanel(ws);
 
 const controller: AppController = new AppController(ws, text, preview);
 
@@ -54,4 +54,4 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 // 開発用: コンソールから中身を見られるようにする
-(window as unknown as { tjaEditor: unknown }).tjaEditor = { ws, controller };
+(window as unknown as { tjaEditor: unknown }).tjaEditor = { ws, controller, lanes };
