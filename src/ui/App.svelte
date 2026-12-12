@@ -299,7 +299,11 @@
   </label>
   <label class="check">
     <input type="checkbox" checked={settings.followPlayback} onchange={(e) => ws.updateSettings({ followPlayback: (e.target as HTMLInputElement).checked })} />
-    再生中、テキスト欄を再生位置に合わせて動かす
+    再生中、テキスト欄とレーンを再生位置に合わせて動かす
+  </label>
+  <label class="check">
+    <input type="checkbox" checked={settings.laneAdvance} onchange={(e) => ws.updateSettings({ laneAdvance: (e.target as HTMLInputElement).checked })} />
+    レーンでキーを押してノーツを置いたら、カーソルを1グリッド進める
   </label>
   <label>
     曲の音量 <input type="range" min="0" max="1" step="0.05" value={settings.musicVolume} oninput={(e) => setNum('musicVolume', e)} />
