@@ -64,7 +64,8 @@ export class PreviewRenderer {
     }
     const cy = Math.round(h * 0.5);
     const laneH = LANE_H * s;
-    const judgeX = JUDGE_X * s;
+    // 判定枠は左寄せ（ゲームの位置 414/1280 より右には置かず、横に広い画面でも左の端の近くに置く）
+    const judgeX = Math.max(R_BIG * s + 16, Math.min(JUDGE_X * s, w * 0.1));
     const laneTop = cy - laneH / 2;
     const branch = o.branch;
     const st = t ? stateAtTime(t, o.time, branch) : null;
