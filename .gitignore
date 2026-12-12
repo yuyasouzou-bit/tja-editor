@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+.vite/
+coverage/
+# 自分の譜面などテスト用の個人ファイル（公開リポジトリには入れない）
+local-fixtures/
