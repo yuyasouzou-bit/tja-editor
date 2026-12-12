@@ -176,6 +176,23 @@ export interface TimedMeasure {
   lastLine: number;
 }
 
+/** ノーツ行1本（同じ行の中では1文字あたりの時間が一定） */
+export interface LineSpan {
+  line: number;
+  start: number;
+  end: number;
+  time0: number;
+  /** 1文字あたりの時間(ms) */
+  dt: number;
+  beat0Re: number;
+  dBeatRe: number;
+  textMeasure: number;
+  measureNo: number;
+  divStart: number;
+  divs: number;
+  branches: number;
+}
+
 export interface TimedChart {
   section: CourseSection;
   chart: ChartBlock;
@@ -188,6 +205,8 @@ export interface TimedChart {
   barlines: TimedBarline[];
   events: TimedEvent[];
   measures: TimedMeasure[];
+  /** ノーツ行ごとの時刻（テキストのカーソル位置⇔時刻の変換に使う） */
+  spans: LineSpan[];
   /** 分岐ごとの BPM 点 [普通, 玄人, 達人] */
   bpmPoints: [BpmPoint[], BpmPoint[], BpmPoint[]];
   hasBranches: boolean;
@@ -199,6 +218,8 @@ export interface TimedChart {
 export interface TimingOptions {
   /** COMPAT: ヘッダーがないときの互換モード */
   compat?: CompatMode;
+  /** true なら COMPAT: ヘッダーより compat を優先する（画面で互換モードを切り替えたとき） */
+  forceCompat?: boolean;
 }
 
 /** ヘッダーから互換モードを読む（OpenTaiko の COMPAT: ヘッダー） */
@@ -264,6 +285,7 @@ class TimingEngine {
   private barlines: TimedBarline[] = [];
   private events: TimedEvent[] = [];
   private measures: TimedMeasure[] = [];
+  private spans: LineSpan[] = [];
   private bpmPoints: [BpmPoint[], BpmPoint[], BpmPoint[]] = [[], [], []];
   private hasBranches = false;
 
@@ -289,6 +311,8 @@ class TimingEngine {
   private suddenMove = Infinity;
   private measureCount = 0; // 0=#START前, 1=最初の小節
   private isEndedBranching = true;
+  /** 譜面に分岐がない（#BRANCHSTART がない）。このときは分岐ごとに分けず、1回だけ計算する */
+  private singleBranch = true;
   private currentBranch = 0;
   private branchStart!: BranchPoint;
   private branchEnd!: BranchPoint;
@@ -316,7 +340,7 @@ class TimingEngine {
     this.p = p;
     this.section = section;
     this.chart = chart;
-    this.compat = compatFromHeader(lastHeaderValue(p, 'COMPAT')) ?? opts.compat ?? 'oos';
+    this.compat = (opts.forceCompat ? opts.compat : undefined) ?? compatFromHeader(lastHeaderValue(p, 'COMPAT')) ?? opts.compat ?? 'oos';
   }
 
   private get isTjap3Like() {
@@ -338,6 +362,7 @@ class TimingEngine {
     const offsetSec = parseReal(lastHeaderValue(p, 'OFFSET'));
     const offsetMs = Number.isFinite(offsetSec) ? truncMs(offsetSec) : 0;
 
+    this.singleBranch = !this.chart.items.some((it) => it.k === 'cmd' && it.name === '#BRANCHSTART');
     this.loadBalloons();
     this.runPreStartCommands();
     this.initializeBody();
@@ -362,11 +387,19 @@ class TimingEngine {
     }
     this.endBody();
 
-    this.notes = mergeNoteCopies(this.notes);
+    if (this.singleBranch) {
+      // 分岐のない譜面: どの分岐も同じ
+      this.bpmPoints[1] = this.bpmPoints[0];
+      this.bpmPoints[2] = this.bpmPoints[0];
+    } else {
+      this.notes = mergeNoteCopies(this.notes);
+    }
     this.barlines = mergeCopies(this.barlines, (a, b) =>
       a.time === b.time && a.beatRe === b.beatRe && a.beatIm === b.beatIm && a.bpm === b.bpm &&
       a.scrollRe === b.scrollRe && a.scrollIm === b.scrollIm && a.mode === b.mode && a.visible === b.visible &&
       a.textMeasure === b.textMeasure && a.measureNo === b.measureNo && a.branchStart === b.branchStart && a.direction === b.direction);
+    this.spans = mergeCopies(this.spans, (a, b) =>
+      a.line === b.line && a.start === b.start && a.time0 === b.time0 && a.dt === b.dt && a.beat0Re === b.beat0Re && a.measureNo === b.measureNo);
     this.measures = mergeCopies(this.measures, (a, b) =>
       a.textMeasure === b.textMeasure && a.measureNo === b.measureNo && a.startTime === b.startTime &&
       a.endTime === b.endTime && a.startBeatRe === b.startBeatRe && a.bpm === b.bpm);
@@ -385,6 +418,7 @@ class TimingEngine {
       barlines: this.barlines,
       events: this.events,
       measures: this.measures,
+      spans: this.spans,
       bpmPoints: this.bpmPoints,
       hasBranches: this.hasBranches,
       endTime,
@@ -475,8 +509,14 @@ class TimingEngine {
 
   // ---------------------------------------------------------------- 分岐
   private forEachCurrentBranch(f: (b: number) => void) {
-    if (!this.isEndedBranching) f(this.currentBranch);
+    if (this.singleBranch) f(0);
+    else if (!this.isEndedBranching) f(this.currentBranch);
     else for (let b = 0; b < 3; b++) f(b);
+  }
+
+  /** 分岐 b で作るものの分岐マスク（分岐のない譜面では全部の分岐） */
+  private maskFor(b: number): number {
+    return this.singleBranch ? BRANCH_ALL : 1 << b;
   }
 
   private get currentMask() {
@@ -688,7 +728,7 @@ class TimingEngine {
         visible: !this.barlineHidden,
         textMeasure: this.textMeasure,
         measureNo: this.measureCount,
-        branches: 1 << b,
+        branches: this.maskFor(b),
         branchStart: this.branchBarDraw[b],
         direction: this.direction,
       });
@@ -702,6 +742,28 @@ class TimingEngine {
 
   private noteChars(line: number, start: number, end: number, divs: number) {
     const raw = this.p.lines[line];
+    {
+      const r = this.sigRatio();
+      const nd = Math.max(1, divs);
+      const dt = (15000.0 / this.bpm) * r * (16.0 / nd);
+      const dBeat = r * (16.0 / nd) * this.hsRe;
+      this.forEachCurrentBranch((b) =>
+        this.spans.push({
+          line,
+          start,
+          end,
+          time0: this.nowTime,
+          dt,
+          beat0Re: this.beatRe,
+          dBeatRe: dBeat,
+          textMeasure: this.textMeasure,
+          measureNo: this.measureCount,
+          divStart: this.divInMeasure,
+          divs,
+          branches: this.maskFor(b),
+        }),
+      );
+    }
     for (let n = start; n < end; n++) {
       const c = raw.charCodeAt(n);
       if (!isNoteSymbolCode(c)) continue; // 空白・記号は数えない
@@ -709,12 +771,14 @@ class TimingEngine {
       const kind = noteKindOf(ch);
       if (kind !== NoteKind.Blank) {
         let firstInserted = true;
-        this.forEachCurrentBranch((b) => {
-          const head = isRollHead(kind);
+        const b0 = this.singleBranch || this.isEndedBranching ? 0 : this.currentBranch;
+        const b1 = this.singleBranch ? 0 : this.isEndedBranching ? 2 : this.currentBranch;
+        const head = isRollHead(kind);
+        for (let b = b0; b <= b1; b++) {
           if (this.rollHead[b] >= 0) {
             if (head) {
               // 連打中の連打の頭は空白扱い
-              return;
+              continue;
             }
             if (kind !== NoteKind.RollEnd) {
               if (b === 0 || this.hasBranches) {
@@ -725,15 +789,15 @@ class TimingEngine {
           }
           if (kind === NoteKind.Unknown) {
             if (b === 0) this.diag(line, 'info', `「${ch}」はノーツ記号ではないので空白として扱われます`);
-            return;
+            continue;
           }
           if (kind === NoteKind.RollEnd && this.rollHead[b] < 0) {
             if (b === 0 || this.hasBranches) this.diag(line, 'warning', '対応する連打の頭がない終端(8)は無視されます');
-            return;
+            continue;
           }
           this.insertNote(kind, ch, b, line, n, divs, firstInserted);
           firstInserted = false;
-        });
+        }
       }
       this.gotoNextDiv(Math.max(1, divs));
       this.divInMeasure++;
@@ -758,7 +822,7 @@ class TimingEngine {
       divs,
       line,
       col,
-      branches: 1 << b,
+      branches: this.maskFor(b),
       gogo: this.gogo,
       direction: this.direction,
       endIdx: -1,
@@ -815,7 +879,7 @@ class TimingEngine {
       this.measures.push({
         textMeasure: this.textMeasure,
         measureNo: this.measureCount,
-        branches: 1 << b,
+        branches: this.maskFor(b),
         startTime: this.measureStartTime[b],
         endTime: this.nowTime,
         startBeatRe: this.measureStartBeat[b],
@@ -1110,7 +1174,7 @@ function mergeNoteCopies(notes: TimedNote[]): TimedNote[] {
       map[i] = target;
     } else {
       map[i] = out.length;
-      out.push({ ...x });
+      out.push(x);
     }
   }
   for (const n of out) {
