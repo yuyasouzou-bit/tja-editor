@@ -151,8 +151,10 @@ describe('ゴーゴー・小節線', () => {
 });
 
 const fixture = join(__dirname, '..', 'local-fixtures', 'senbonzakura.sjis.tja');
-describe.skipIf(!existsSync(fixture))('千本桜（手元の譜面）', () => {
-  const f = SourceFile.fromBytes(new Uint8Array(readFileSync(fixture)));
+// 手元にないとき（GitHub の自動テストなど）は飛ばす。ファイルは、あるときだけ読む
+const hasFixture = existsSync(fixture);
+describe.skipIf(!hasFixture)('千本桜（手元の譜面）', () => {
+  const f = hasFixture ? SourceFile.fromBytes(new Uint8Array(readFileSync(fixture))) : SourceFile.empty();
   const p = parseTja(f.text);
   const expected: Record<number, { combo: number; don: number; ka: number }> = {
     4: { combo: 1000, don: 551, ka: 449 },

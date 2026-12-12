@@ -1,0 +1,16 @@
+{
+  "name": "tja エディタ",
+  "short_name": "tja エディタ",
+  "description": "太鼓の達人の創作譜面（.tja）を、レーン・テキスト・動画プレビューで同時に編集する",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#16171c",
+  "theme_color": "#16171c",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

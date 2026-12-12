@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#16171c"/>
+  <rect x="0" y="196" width="512" height="120" fill="#2a2b31"/>
+  <circle cx="150" cy="256" r="88" fill="#111"/>
+  <circle cx="150" cy="256" r="79" fill="#fff"/>
+  <circle cx="150" cy="256" r="67" fill="#f2492e"/>
+  <circle cx="352" cy="256" r="62" fill="#111"/>
+  <circle cx="352" cy="256" r="56" fill="#fff"/>
+  <circle cx="352" cy="256" r="47" fill="#43b9d4"/>
+  <text x="256" y="452" font-family="sans-serif" font-size="88" font-weight="bold" fill="#e4e4ea" text-anchor="middle">TJA</text>
+</svg>
