@@ -20,7 +20,8 @@ export type KeyAction =
   | 'record'
   | 'offsetDown'
   | 'offsetUp'
-  | 'tapBpm';
+  | 'tapBpm'
+  | 'trial';
 
 export interface KeyActionDef {
   id: KeyAction;
@@ -47,6 +48,7 @@ export const KEY_ACTIONS: KeyActionDef[] = [
   { id: 'offsetDown', label: 'OFFSET を −0.01 秒（Shift で −0.1）', defaults: ['KeyO'], loose: true },
   { id: 'offsetUp', label: 'OFFSET を ＋0.01 秒（Shift で ＋0.1）', defaults: ['KeyP'], loose: true },
   { id: 'tapBpm', label: 'タップで BPM を測る', defaults: ['KeyT'] },
+  { id: 'trial', label: '試し打ちモード（判定あり）', defaults: ['Alt+KeyT'] },
 ];
 
 export type KeyMap = Partial<Record<KeyAction, string[]>>;

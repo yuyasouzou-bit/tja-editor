@@ -17,6 +17,7 @@ import { DiffPanel } from './diff/diffPanel';
 import { SongsPanel } from './songs/songsPanel';
 import { Layout } from './ui/layout';
 import { AppController } from './app/controller';
+import { TrialMode } from './play/trialMode';
 import { installShortcuts } from './app/shortcuts';
 
 const ws = new Workspace();
@@ -40,6 +41,20 @@ const diff = new DiffPanel(ws, {
 const controller: AppController = new AppController(ws, text, preview);
 const songs = new SongsPanel(ws, { open: (set) => controller.openSet(set) });
 controller.lanes = lanes;
+const trial = new TrialMode(ws);
+controller.trial = trial;
+trial.getSelection = () => lanes.rangeTimes();
+trial.onStart = () => {
+  if (lanes.recording) lanes.toggleRecording();
+  if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.cm-editor')) preview.focus();
+};
+lanes.trialKey = (pad, repeat) => {
+  if (!trial.active || !ws.playback.isPlaying) return false;
+  if (!repeat) trial.hit(pad);
+  return true;
+};
+preview.trialView = () => trial.view();
+trial.events.on('state', () => preview.invalidate());
 check.refresh();
 
 mount(App, {

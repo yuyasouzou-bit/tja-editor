@@ -25,6 +25,7 @@ export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'O / P', label: 'OFFSET を −0.01／＋0.01 秒（Shift で 0.1 秒）。OFFSET: の行だけ書き換えます', where: '全体' },
   { keys: 'T', label: 'タップで BPM を測る（曲に合わせて4回以上叩く。上の「タップ」の数字を押すと BPM: に入れられます）', where: '全体' },
   { keys: 'Alt+1 / 2 / 3', label: '分岐を 普通／玄人／達人 に切り替える（レーン・テキスト・プレビュー・密度がそろって切り替わる）', where: '全体' },
+  { keys: 'Alt+T', label: '試し打ちモードの開始／終わり。区間（レーンで選んだ範囲、区間ループ、なければ今の小節から最後まで）を再生し、8キーで叩くと 良・可・不可 が出る', where: '全体' },
   { keys: 'Ctrl+R', label: 'リアルタイム打ち込み（録音）の開始／終わり。再生中に 8キーで叩くとノーツが入る', where: '全体' },
   { keys: 'D F J K', label: 'カーソルの位置にドンを置く（Shift で大ドン）。キーは「設定」で変えられます', where: 'レーン' },
   { keys: 'E R U I', label: 'カーソルの位置にカッを置く（Shift で大カッ）', where: 'レーン' },
@@ -74,6 +75,12 @@ function inTextInput(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
 }
 
+function isFormField(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  const tag = el?.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
 export function installShortcuts(c: AppController): void {
   window.addEventListener(
     'keydown',
@@ -105,6 +112,20 @@ export function installShortcuts(c: AppController): void {
         e.preventDefault();
         c.toggleRecord();
         return;
+      }
+      if (actionOf(e, c.ws.settings.keymap, ['trial']) && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        c.toggleTrial();
+        return;
+      }
+      // 試し打ち中で再生中なら、8キーで叩く（テキスト欄にいても文字は入れない）
+      if (c.trial?.active && c.ws.playback.isPlaying && !document.querySelector('dialog[open]') && !isFormField(e.target)) {
+        const a = actionOf(e, c.ws.settings.keymap, ['don', 'ka']);
+        if (a === 'don' || a === 'ka') {
+          e.preventDefault();
+          if (!e.repeat) c.trial.hit(a);
+          return;
+        }
       }
       if (k === 'F1') {
         e.preventDefault();

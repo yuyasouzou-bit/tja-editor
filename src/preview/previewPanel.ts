@@ -4,6 +4,7 @@
  */
 import type { Workspace } from '../editor/workspace';
 import { PreviewRenderer } from './renderer';
+import type { TrialView } from '../play/trialMode';
 
 export class PreviewPanel {
   readonly element: HTMLElement;
@@ -15,6 +16,8 @@ export class PreviewPanel {
   private dpr = 1;
   private queued = false;
   private looping = false;
+  /** 試し打ちの表示（main.ts がつなぐ） */
+  trialView: () => TrialView | null = () => null;
 
   constructor(private readonly ws: Workspace) {
     this.element = document.createElement('div');
@@ -102,6 +105,7 @@ export class PreviewPanel {
       playing: ws.playback.isPlaying,
       courseLabel: ws.courseLabel(doc),
       dark: true,
+      trial: this.trialView(),
     });
   }
 }

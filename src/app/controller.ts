@@ -13,6 +13,7 @@ import { formatTime, measureAtTime } from '../editor/query';
 import { editHeaderValue, shiftOffsetValue } from '../core/edit';
 import type { HeaderItem } from '../core/parser';
 import type { LanePanel } from '../lanes/lanePanel';
+import type { TrialMode } from '../play/trialMode';
 import type { CheckItem } from '../check/chartCheck';
 import { BRANCH_NAMES } from '../core/timing';
 import { isComboNote } from '../core/notes';
@@ -69,6 +70,8 @@ export class AppController {
   private autosaved = new WeakMap<EditorDocument, number>();
   /** レーンエディタ（main.ts がつなぐ） */
   lanes: LanePanel | null = null;
+  /** 試し打ちモード（main.ts がつなぐ） */
+  trial: TrialMode | null = null;
 
   constructor(
     readonly ws: Workspace,
@@ -459,7 +462,13 @@ export class AppController {
   }
 
   toggleRecord(): void {
+    if (this.trial?.active) this.trial.stop();
     this.lanes?.toggleRecording();
+  }
+
+  /** 試し打ちモードの開始／終わり */
+  toggleTrial(): void {
+    this.trial?.toggle();
   }
 
   // ------------------------------------------------------------ 再生・移動

@@ -174,6 +174,8 @@ export class LanePanel {
 
   /** リアルタイム打ち込み（録音）中か */
   recording = false;
+  /** 試し打ち中に 8キーを押したとき（main.ts がつなぐ）。試し打ちで使ったら true */
+  trialKey: ((pad: 'don' | 'ka', repeat: boolean) => boolean) | null = null;
   readonly events = new Emitter<{ recording: boolean }>();
   private recGroupTime = 0;
   private recNewGroup = true;
@@ -1539,6 +1541,10 @@ export class LanePanel {
 
     // ノーツを置く: D F J K = ドン、E R U I = カッ（Shift で大きい音符。キーは設定で変えられる）
     const act = actionOf(e, this.ws.settings.keymap, ['don', 'ka', 'flip', 'size', 'mirror']);
+    if ((act === 'don' || act === 'ka') && this.trialKey?.(act, e.repeat)) {
+      handled();
+      return;
+    }
     if ((act === 'don' || act === 'ka') && this.recording && this.ws.playback.isPlaying) {
       handled();
       if (!e.repeat) this.recordHit(act, code, e.shiftKey);

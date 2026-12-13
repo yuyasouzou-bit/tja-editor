@@ -43,6 +43,7 @@
   let metronome = $state(false);
   let looping = $state(false);
   let recording = $state(false);
+  let trialOn = $state(false);
   let tapInfo = $state<{ bpm: number | null; count: number }>({ bpm: null, count: 0 });
   const tapText = $derived(tapInfo.count === 0 ? 'BPM —' : tapInfo.bpm && tapInfo.count >= 2 ? `BPM ${roundBpm(tapInfo.bpm)}` : '叩いて…');
   let capturing = $state<{ id: KeyAction; idx: number } | null>(null);
@@ -117,6 +118,7 @@
       ws.playback.events.on('loop', (l) => (looping = !!l)),
       c.tapEvents.on('tap', (v) => (tapInfo = v)),
       ...(c.lanes ? [c.lanes.events.on('recording', (r) => (recording = r))] : []),
+      ...(c.trial ? [c.trial.events.on('state', (v) => (trialOn = v))] : []),
     ];
     c.ui = {
       askUnmappable: (chars) =>
@@ -264,6 +266,7 @@
       <button class:on={metronome} onclick={() => c.toggleMetronome()} title="メトロノーム（M）">メトロノーム</button>
       <button class:on={looping} onclick={() => c.toggleLoop()} disabled={!doc} title="区間ループ（L）。レーンで選んだ範囲、なければ今の小節をくり返す">ループ</button>
       <button class:rec={recording} onclick={() => c.toggleRecord()} disabled={!doc} title="リアルタイム打ち込み（Ctrl+R）。再生中に 8キーで叩くとノーツが入る">● 録音</button>
+      <button class:on={trialOn} onclick={() => c.toggleTrial()} disabled={!doc} title="試し打ち（Alt+T）。区間（レーンで選んだ範囲・区間ループ・なければ今の小節から最後まで）を再生し、8キーで叩くと 良・可・不可 が出る。判定の幅は OpenTaiko と同じ">試し打ち</button>
     </div>
     <div class="group right">
       <button onclick={() => settingsDialog.showModal()} title="設定">設定</button>
@@ -361,7 +364,7 @@
       {#if name}<button onclick={() => c.resetHitSound(kind as 'don' | 'ka')}>標準に戻す</button>{/if}
     </div>
   {/each}
-  <h3>リアルタイム打ち込み（録音）</h3>
+  <h3>リアルタイム打ち込み（録音）・試し打ち</h3>
   <label class="check">
     <input type="checkbox" checked={settings.recordBigOnDouble} onchange={(e) => ws.updateSettings({ recordBigOnDouble: (e.target as HTMLInputElement).checked })} />
     同じ色を2つほぼ同時に叩いたら大音符にする（切ると、ふつうの音符1つ）
@@ -371,7 +374,7 @@
   </label>
   <label>
     入力の遅れの補正（ms） <input type="number" min="-200" max="300" value={settings.recordLatencyMs} onchange={(e) => ws.updateSettings({ recordLatencyMs: Number((e.target as HTMLInputElement).value) || 0 })} />
-    <small>ノーツがいつも後ろにずれて入るときは、ずれた分を正の数で入れます</small>
+    <small>ノーツがいつも後ろにずれて入るときは、ずれた分を正の数で入れます（試し打ちの判定にも使います）</small>
   </label>
   <h3>キーの割り当て</h3>
   <table class="keymap">

@@ -13,6 +13,8 @@ import { NoteKind, isBalloonLike, isBigNote, isDrumroll } from '../core/notes';
 import { ScrollMode, beatAt, type CompatMode, type TimedChart, type TimedNote } from '../core/timing';
 import { stateAtTime, formatTime } from '../editor/query';
 import { PX_PER_4BEATS, scrollOffset } from './position';
+import { isMissable } from '../play/trial';
+import type { TrialView } from '../play/trialMode';
 
 export interface PreviewOptions {
   time: number;
@@ -25,6 +27,8 @@ export interface PreviewOptions {
   playing: boolean;
   courseLabel: string;
   dark: boolean;
+  /** 試し打ち中なら、その判定（叩いたノーツを消し、判定を出す） */
+  trial?: TrialView | null;
 }
 
 const BASE_W = 1280;
@@ -125,8 +129,10 @@ export class PreviewRenderer {
       const roll = isDrumroll(n.kind) || isBalloonLike(n.kind);
       const end = roll ? this.rollEnd(notes, n, mask) : null;
       const endTime = end ? end.time : n.time;
-      if (!o.showPassedNotes && endTime < now) continue;
-      if (!o.showPassedNotes && !roll && n.time < now) continue;
+      const trialNote = !!o.trial && !roll && isMissable(n.kind) && n.time >= o.trial.range.start && n.time < o.trial.range.end;
+      if (trialNote && o.trial!.judge.isHit(i)) continue;
+      if (!o.showPassedNotes && !trialNote && endTime < now) continue;
+      if (!o.showPassedNotes && !trialNote && !roll && n.time < now) continue;
       if (n.suddenShow !== Infinity && now < n.time - n.suddenShow) continue;
       const [dx, dy] = this.noteOffset(n, now, nb, unit, rate, o.compat);
       let x = judgeX + dx;
@@ -159,7 +165,57 @@ export class PreviewRenderer {
       if (n.branches & mask && (n.kind === NoteKind.Don || n.kind === NoteKind.Ka || n.kind === NoteKind.DonBig || n.kind === NoteKind.KaBig || n.kind === NoteKind.DonHand || n.kind === NoteKind.KaHand || n.kind === NoteKind.Kadon))
         passedCombo++;
     }
-    this.drawHud(ctx, w, h, s, t, o, { st: st!, combo: passedCombo });
+    if (o.trial) this.drawTrial(ctx, w, h, s, judgeX, cy, o);
+    this.drawHud(ctx, w, h, s, t, o, { st: st!, combo: o.trial ? o.trial.counts.combo : passedCombo });
+  }
+
+  /** 試し打ち：判定の文字と、ここまでの数 */
+  private drawTrial(ctx: CanvasRenderingContext2D, w: number, h: number, s: number, judgeX: number, cy: number, o: PreviewOptions) {
+    const tr = o.trial!;
+    const f = tr.flash;
+    const age = f ? performance.now() - f.at : Infinity;
+    if (f && age < 450 && (f.kind === 'perfect' || f.kind === 'good' || f.kind === 'poor' || f.kind === 'miss')) {
+      const label = f.kind === 'perfect' ? '良' : f.kind === 'good' ? '可' : '不可';
+      const color = f.kind === 'perfect' ? '#ffcf3f' : f.kind === 'good' ? '#f4f4f4' : '#7aa7ff';
+      const fs = Math.max(14, Math.round(44 * s));
+      const lift = Math.min(1, age / 120) * 10 * s;
+      ctx.globalAlpha = age < 300 ? 1 : 1 - (age - 300) / 150;
+      ctx.font = `bold ${fs}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = Math.max(2, 5 * s);
+      ctx.strokeStyle = '#000';
+      const ty = cy - R_BIG * s - 8 * s - lift;
+      ctx.strokeText(label, judgeX, ty);
+      ctx.fillStyle = color;
+      ctx.fillText(label, judgeX, ty);
+      if (f.delta !== null && f.delta !== 0 && f.kind !== 'miss') {
+        const sfs = Math.max(11, Math.round(18 * s));
+        ctx.font = `${sfs}px system-ui, sans-serif`;
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = '#d8d8e0';
+        ctx.fillText(`${f.delta < 0 ? '早' : '遅'} ${Math.abs(Math.round(f.delta))}ms`, judgeX, cy + R_BIG * s + 8 * s);
+      }
+      ctx.globalAlpha = 1;
+    }
+    const c = tr.counts;
+    const fs = Math.max(11, Math.min(16, Math.round(15 * Math.max(s, 0.75))));
+    ctx.font = `${fs}px system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = o.dark ? '#d8d8e0' : '#222';
+    const z = tr.zones;
+    ctx.fillText(
+      `試し打ち  良 ${c.perfect}  可 ${c.good}  不可 ${c.poor + c.miss}${c.miss ? `（見逃し ${c.miss}）` : ''}  連打 ${c.roll}  （${c.judged}/${c.total}）   幅 良${z.good}・可${z.ok}・不可${z.bad}ms`,
+      10,
+      h - 8,
+    );
+    const r = tr.result;
+    if (r) {
+      ctx.textAlign = 'right';
+      const drift = r.meanDelta === null ? '' : `  平均 ${r.meanDelta > 0 ? '遅' : r.meanDelta < 0 ? '早' : '±'}${Math.abs(r.meanDelta)}ms`;
+      ctx.fillText(`前回  良 ${r.perfect}  可 ${r.good}  不可 ${r.poor + r.miss}  最大コンボ ${r.maxCombo}${drift}`, w - 10, h - 8);
+    }
   }
 
   /** 連打の終端（分岐でまとめられたノーツでも、その分岐の終端を探す） */
