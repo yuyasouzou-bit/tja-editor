@@ -45,6 +45,8 @@ export class EditorDocument {
   /** 曲の音声 */
   audioName: string | null = null;
   audioBuffer: AudioBuffer | null = null;
+  /** ほかのタブに切り替えたときの再生位置（戻ってきたらそこから） */
+  lastTime: number | null = null;
   readonly events = new Emitter<DocumentEvents>();
 
   private viewSink: ((trs: readonly Transaction[]) => void) | null = null;

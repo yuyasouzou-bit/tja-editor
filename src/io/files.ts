@@ -49,8 +49,8 @@ export interface OpenedSet {
   dir: FileSystemDirectoryHandle | null;
 }
 
-const isTja = (name: string) => name.toLowerCase().endsWith('.tja');
-const isAudio = (name: string) => AUDIO_EXT.some((e) => name.toLowerCase().endsWith(e));
+export const isTja = (name: string) => name.toLowerCase().endsWith('.tja');
+export const isAudio = (name: string) => AUDIO_EXT.some((e) => name.toLowerCase().endsWith(e));
 
 async function readFile(file: File, handle: FileSystemFileHandle | null): Promise<OpenedFile> {
   return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), handle, file };
@@ -177,7 +177,7 @@ export async function findAudioInDir(dir: FileSystemDirectoryHandle, wave: strin
   }
 }
 
-async function ensurePermission(h: FileSystemHandle, mode: 'read' | 'readwrite'): Promise<boolean> {
+export async function ensurePermission(h: FileSystemHandle, mode: 'read' | 'readwrite'): Promise<boolean> {
   const ph = h as PermissionHandle;
   if (!ph.queryPermission) return true;
   if ((await ph.queryPermission({ mode })) === 'granted') return true;

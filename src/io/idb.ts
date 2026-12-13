@@ -3,7 +3,7 @@
  * 譜面はこの端末のブラウザの中だけに保存され、どこにも送られない。
  */
 const DB_NAME = 'tja-editor';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export interface AutosaveRecord {
   key: string;
@@ -38,6 +38,7 @@ function open(): Promise<IDBDatabase> {
         s.createIndex('name', 'name');
       }
       if (!db.objectStoreNames.contains('sounds')) db.createObjectStore('sounds', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('handles')) db.createObjectStore('handles', { keyPath: 'key' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -52,7 +53,7 @@ function wrap<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
-async function store(name: 'autosave' | 'backups' | 'sounds', mode: IDBTransactionMode) {
+async function store(name: 'autosave' | 'backups' | 'sounds' | 'handles', mode: IDBTransactionMode) {
   const db = await open();
   return db.transaction(name, mode).objectStore(name);
 }
@@ -115,4 +116,14 @@ export async function listSounds(): Promise<SoundRecord[]> {
   } catch {
     return [];
   }
+}
+
+/** 前に選んだフォルダを覚えておく（次に開くときにもう一度選ばなくてよいように） */
+export async function putHandle(key: string, handle: FileSystemHandle): Promise<void> {
+  await wrap((await store('handles', 'readwrite')).put({ key, handle }));
+}
+
+export async function getHandle(key: string): Promise<FileSystemHandle | null> {
+  const r = (await wrap((await store('handles', 'readonly')).get(key))) as { handle: FileSystemHandle } | undefined;
+  return r?.handle ?? null;
 }

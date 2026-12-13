@@ -58,6 +58,7 @@ export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'Ctrl+/', label: '行を // でコメントにする／戻す', where: 'テキスト欄' },
   { keys: 'Ctrl+F', label: '検索・置換', where: 'テキスト欄' },
   { keys: 'Ctrl+Z / Ctrl+Y', label: '元に戻す／やり直す（何段階でも）', where: '全体' },
+  { keys: 'Alt+PageUp / PageDown', label: '開いている譜面（上のタブ）を前／次に切り替える。戻ると前の再生位置から', where: '全体' },
   { keys: 'Ctrl+O', label: 'tja を開く', where: '全体' },
   { keys: 'Ctrl+Shift+O', label: '曲のフォルダを開く', where: '全体' },
   { keys: 'Ctrl+S', label: '保存（初期設定は別名保存）', where: '全体' },
@@ -114,6 +115,12 @@ export function installShortcuts(c: AppController): void {
       if (e.altKey && !mod && /^(Digit|Numpad)[123]$/.test(e.code) && !document.querySelector('dialog[open]')) {
         e.preventDefault();
         c.setBranch(Number(e.code.slice(-1)) - 1);
+        return;
+      }
+      // Alt+PageUp／PageDown: 開いている譜面（上のタブ）を切り替える。テキスト欄でも効く
+      if (e.altKey && !mod && (e.code === 'PageUp' || e.code === 'PageDown') && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        c.ws.switchDoc(e.code === 'PageUp' ? -1 : 1);
         return;
       }
       if (inTextInput(e.target)) return;

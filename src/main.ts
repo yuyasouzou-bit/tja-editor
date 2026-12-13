@@ -11,6 +11,8 @@ import { PreviewPanel } from './preview/previewPanel';
 import { LanePanel } from './lanes/lanePanel';
 import { DensityPanel } from './stats/densityPanel';
 import { CheckPanel } from './check/checkPanel';
+import { DiffPanel } from './diff/diffPanel';
+import { SongsPanel } from './songs/songsPanel';
 import { Layout } from './ui/layout';
 import { AppController } from './app/controller';
 import { installShortcuts } from './app/shortcuts';
@@ -27,8 +29,12 @@ preview = new PreviewPanel(ws);
 const lanes = new LanePanel(ws);
 const density = new DensityPanel(ws);
 const check = new CheckPanel(ws, { jump: (it) => controller.jumpTo(it) });
+const diff = new DiffPanel(ws, {
+  jump: (line, section, chart, branch) => controller.jumpTo({ severity: 'info', message: '', line, section, chart, branch }),
+});
 
 const controller: AppController = new AppController(ws, text, preview);
+const songs = new SongsPanel(ws, { open: (set) => controller.openSet(set) });
 controller.lanes = lanes;
 check.refresh();
 
@@ -43,6 +49,8 @@ mount(App, {
         { id: 'lanes', title: 'レーン', element: lanes.element },
         { id: 'density', title: '密度', element: density.element },
         { id: 'check', title: 'チェック', element: check.element },
+        { id: 'diff', title: '差分', element: diff.element },
+        { id: 'songs', title: '曲一覧', element: songs.element },
       ]);
     },
   },

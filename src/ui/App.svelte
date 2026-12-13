@@ -275,7 +275,7 @@
     <nav class="doctabs">
       {#each docs as d (d.id)}
         <div class="doctab" class:active={d === doc}>
-          <button class="name" onclick={() => ws.setActive(d)} title={d.name}>{d.dirty ? '● ' : ''}{d.name}</button>
+          <button class="name" onclick={() => ws.setActive(d)} onauxclick={(e) => { if (e.button === 1) void c.close(d); }} title={`${d.name}（Alt+PageUp／PageDown で切り替え。ホイールボタンで閉じる）`}>{d.dirty ? '● ' : ''}{d.name}</button>
           <button class="close" onclick={() => c.close(d)} title="閉じる">×</button>
         </div>
       {/each}

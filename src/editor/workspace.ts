@@ -90,8 +90,10 @@ export class Workspace {
   setActive(doc: EditorDocument | null): void {
     if (this.active === doc) return;
     this.playback.pause();
+    if (this.active) this.active.lastTime = this.playback.time;
     this.active = doc;
     this.events.emit('active', doc);
+    if (doc && doc.lastTime !== null) this.seek(doc.lastTime);
   }
 
   updateSettings(patch: Partial<Settings>): void {
@@ -100,6 +102,13 @@ export class Workspace {
     if ('musicVolume' in patch || 'hitVolume' in patch) this.playback.setVolumes(this.settings.musicVolume, this.settings.hitVolume);
     if ('playbackSpeed' in patch) this.playback.setSpeed(this.settings.playbackSpeed);
     this.events.emit('settings', this.settings);
+  }
+
+  /** 隣のタブ（開いている譜面）に切り替える */
+  switchDoc(dir: -1 | 1): void {
+    if (this.docs.length < 2) return;
+    const i = this.active ? this.docs.indexOf(this.active) : -1;
+    this.setActive(this.docs[(i + dir + this.docs.length) % this.docs.length]);
   }
 
   toast(text: string, kind: Toast['kind'] = 'info'): void {
