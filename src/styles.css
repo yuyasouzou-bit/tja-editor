@@ -850,3 +850,34 @@ dialog.settings .buttons.left {
   border-color: #f6c018;
   color: #000;
 }
+.rhythm-pop {
+  flex-direction: column;
+  align-items: stretch;
+  width: 250px;
+  max-height: 70%;
+}
+.rhythm-title {
+  color: var(--fg2);
+}
+.rhythm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.rhythm-row {
+  display: flex;
+  gap: 2px;
+}
+.rhythm-use {
+  flex: 1;
+  text-align: left;
+}
+.rhythm-del {
+  padding: 0 6px;
+}
+.rhythm-sep {
+  border-top: 1px solid var(--line);
+  margin: 3px 0;
+}

@@ -13,7 +13,9 @@ import { actionOf } from '../app/keys';
 import { peaksOf, type Peaks } from '../audio/peaks';
 import type { Workspace } from '../editor/workspace';
 import { BRANCH_NAMES, type TimedChart, type TimedEvent, type TimedEventType, type TimedNote } from '../core/timing';
-import { BranchEditError, blockAtLine, branchBlocks, makeBranchEdits, removeBranchEdits } from '../core/branches';
+import { BranchEditError, blockAtLine, branchBlocks, contentLine, makeBranchEdits, removeBranchEdits } from '../core/branches';
+import { MeasureOpError, repeatEdits, resampleEdits } from '../core/measureOps';
+import { BUILTIN_RHYTHMS, rhythmLabel, sanitizeRhythms, type Rhythm, type RhythmItem } from './rhythms';
 import { EditError, deleteCommandLine, editCommandArg, toOffsets } from '../core/edit';
 import { fracAdd, fracCmp, fracSub, ZERO, type Frac } from '../core/frac';
 import { NoteKind } from '../core/notes';
@@ -88,7 +90,7 @@ const COL = {
 };
 
 interface Clip {
-  items: { w: Frac; ch: string; balloon?: number }[];
+  items: RhythmItem[];
 }
 let clipboard: Clip | null = null;
 
@@ -212,6 +214,22 @@ export class LanePanel {
     const makeBtn = mk('分岐を作る', '選んだ範囲（なければカーソルの小節）を分岐にする。普通・玄人・達人に同じ譜面が写されます', () => this.makeBranch());
     this.branchBar.append(this.rowsBtn, makeBtn, this.unbranchBtn);
     bar.append(this.branchBar);
+
+    // 小節・リズムの操作
+    const mbar = document.createElement('span');
+    mbar.className = 'lane-branch';
+    const rhythmBtn = mk('リズム', 'リズム辞書：よく使うリズムをカーソルの位置に置く／選んだノーツを登録する', () => {});
+    rhythmBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.openRhythms(rhythmBtn);
+    });
+    mbar.append(
+      rhythmBtn,
+      mk('くり返し', '選んだ小節（なければカーソルの小節）を、命令やコメントごと後ろに写す', () => void this.repeatMeasures()),
+      mk('細かく×2', '選んだ小節（なければカーソルの小節）の文字数を2倍にする（ノーツの時刻は変わりません）', () => this.resample(2)),
+      mk('粗く÷2', '選んだ小節（なければカーソルの小節）の文字数を半分にする（1つおきの位置がすべて 0 のときだけ）', () => this.resample(0.5)),
+    );
+    bar.append(mbar);
     this.info = document.createElement('span');
     this.info.className = 'lane-info';
     bar.append(this.info);
@@ -1700,8 +1718,16 @@ export class LanePanel {
   }
 
   private copy(model: LaneModel) {
+    const clip = this.clipOfSelection(model);
+    if (!clip) return;
+    clipboard = clip;
+    this.ws.toast(`${clip.items.filter((it) => it.ch !== '8').length}個のノーツをコピーしました`);
+  }
+
+  /** 選んだノーツを、最初のノーツ（範囲があれば範囲の頭）からの位置で */
+  private clipOfSelection(model: LaneModel): Clip | null {
     const idx = this.selectedIndices(model, true);
-    if (idx.length === 0) return;
+    if (idx.length === 0) return null;
     const items = idx.map((i) => ({ n: model.notes[i], w: model.wholeOf(notePos(model.notes[i]))! })).filter((x) => x.w);
     let base = items[0].w;
     for (const it of items) if (fracCmp(it.w, base) < 0) base = it.w;
@@ -1709,25 +1735,200 @@ export class LanePanel {
       const ra = model.wholeOf(this.range.a);
       if (ra && fracCmp(ra, base) < 0) base = ra;
     }
-    clipboard = { items: items.map((it) => ({ w: fracSub(it.w, base), ch: it.n.ch, balloon: it.n.balloonIndex >= 0 ? it.n.balloon : undefined })) };
-    this.ws.toast(`${items.length}個のノーツをコピーしました`);
+    items.sort((x, y) => fracCmp(x.w, y.w));
+    return { items: items.map((it) => ({ w: fracSub(it.w, base), ch: it.n.ch, balloon: it.n.balloonIndex >= 0 ? it.n.balloon : undefined })) };
   }
 
   private paste(model: LaneModel, at: Pos) {
-    if (!clipboard) return;
+    if (clipboard) this.placeItems(model, at, clipboard.items);
+  }
+
+  private placeItems(model: LaneModel, at: Pos, items: readonly RhythmItem[]): boolean {
     const base = model.wholeOf(at);
-    if (!base) return;
+    if (!base) return false;
     const notes: NotePlace[] = [];
     const newSel: string[] = [];
-    for (const it of clipboard.items) {
+    for (const it of items) {
       const p = model.posOfWhole(fracAdd(base, it.w));
       if (!p) continue;
       notes.push({ p, ch: it.ch, balloon: it.balloon });
       if (it.ch !== '8') newSel.push(posKey(p));
     }
-    if (this.commit(model, { notes })) {
+    if (notes.length < items.length) this.ws.toast('譜面の終わりより後ろのノーツは置けませんでした', 'warn');
+    if (notes.length && this.commit(model, { notes })) {
       this.selection = new Set(newSel);
       this.range = null;
+      return true;
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- リズム辞書・小節の操作
+
+  private openRhythms(anchor: HTMLElement) {
+    if (this.popover?.classList.contains('rhythm-pop')) {
+      this.closePopover();
+      return;
+    }
+    this.closePopover();
+    const box = document.createElement('div');
+    box.className = 'lane-popover rhythm-pop';
+    const wrap = this.canvas.parentElement!;
+    const ar = anchor.getBoundingClientRect();
+    const wr = wrap.getBoundingClientRect();
+    box.style.left = `${Math.max(4, Math.min(ar.left - wr.left, this.w - 260))}px`;
+    box.style.top = '4px';
+    const title = document.createElement('div');
+    title.className = 'rhythm-title';
+    title.textContent = 'クリックでカーソルの位置に置く';
+    box.append(title);
+    const list = document.createElement('div');
+    list.className = 'rhythm-list';
+    const user = sanitizeRhythms(this.ws.settings.rhythms);
+    const addRow = (r: Rhythm, userIndex: number) => {
+      const row = document.createElement('div');
+      row.className = 'rhythm-row';
+      const b = document.createElement('button');
+      b.className = 'rhythm-use';
+      b.textContent = r.name;
+      b.title = rhythmLabel(r.items);
+      b.addEventListener('click', () => {
+        const cur = this.current();
+        const p = cur && this.cursorPos(cur.model);
+        this.closePopover();
+        this.element.focus();
+        if (!cur || !p) return;
+        if (this.placeItems(cur.model, p, r.items)) this.ws.toast(`「${r.name}」を置きました`);
+      });
+      row.append(b);
+      if (userIndex >= 0) {
+        const del = document.createElement('button');
+        del.className = 'rhythm-del';
+        del.textContent = '×';
+        del.title = 'このリズムを辞書から消す';
+        del.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const next = user.filter((_, i) => i !== userIndex);
+          this.ws.updateSettings({ rhythms: next });
+          this.closePopover();
+          this.openRhythms(anchor);
+        });
+        row.append(del);
+      }
+      list.append(row);
+    };
+    user.forEach((r, i) => addRow(r, i));
+    if (user.length) {
+      const hr = document.createElement('div');
+      hr.className = 'rhythm-sep';
+      list.append(hr);
+    }
+    BUILTIN_RHYTHMS.forEach((r) => addRow(r, -1));
+    box.append(list);
+    const save = document.createElement('button');
+    save.className = 'rhythm-save';
+    save.textContent = '＋ 選んだノーツを登録';
+    save.addEventListener('click', () => void this.saveRhythm(anchor));
+    box.append(save);
+    box.addEventListener('pointerdown', (e) => e.stopPropagation());
+    box.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.closePopover();
+        this.element.focus();
+      }
+    });
+    wrap.append(box);
+    this.popover = box;
+    const outside = (e: PointerEvent) => {
+      if (this.popover !== box) {
+        document.removeEventListener('pointerdown', outside, true);
+        return;
+      }
+      if (!box.contains(e.target as Node) && e.target !== anchor) {
+        document.removeEventListener('pointerdown', outside, true);
+        this.closePopover();
+      }
+    };
+    document.addEventListener('pointerdown', outside, true);
+  }
+
+  private async saveRhythm(anchor: HTMLElement) {
+    const cur = this.current();
+    const clip = cur && this.clipOfSelection(cur.model);
+    if (!cur || !clip) {
+      this.closePopover();
+      this.element.focus();
+      this.ws.toast('先にレーンで、登録したいノーツを選んでください（ドラッグか Shift+←→）', 'warn');
+      return;
+    }
+    const ar = anchor.getBoundingClientRect();
+    const wr = this.canvas.parentElement!.getBoundingClientRect();
+    const v = await this.ask('リズムの名前', rhythmLabel(clip.items), ar.left - wr.left, 0);
+    if (v === null || !v.trim()) return;
+    const list = sanitizeRhythms(this.ws.settings.rhythms);
+    list.unshift({ name: v.trim().slice(0, 40), items: clip.items });
+    this.ws.updateSettings({ rhythms: list.slice(0, 100) });
+    this.ws.toast(`「${v.trim()}」をリズム辞書に登録しました（「リズム」ボタンから置けます）`);
+  }
+
+  /** 選んだ範囲の小節（なければカーソルの小節）。表示の順で、tm（tja に書かれた順の番号）の並び */
+  private targetMeasures(model: LaneModel): number[] {
+    if (this.range && model.cmp(this.range.a, this.range.b) < 0) {
+      const ia = model.byTm.get(this.range.a.tm)?.order ?? 0;
+      let ib = model.byTm.get(this.range.b.tm)?.order ?? ia;
+      // 範囲の終わりが小節の頭ちょうどなら、その小節は入れない
+      if (ib > ia && this.range.b.pos.n === 0) ib--;
+      return model.measures.slice(ia, ib + 1).map((m) => m.tm);
+    }
+    const p = this.cursorPos(model);
+    return p ? [p.tm] : [];
+  }
+
+  private measureNos(model: LaneModel, tms: readonly number[]): string {
+    const a = model.byTm.get(tms[0])?.no;
+    const b = model.byTm.get(tms[tms.length - 1])?.no;
+    return a === b ? `小節 ${a}` : `小節 ${a}〜${b}`;
+  }
+
+  private async repeatMeasures() {
+    const cur = this.current();
+    const chart = this.chartBlock();
+    const doc = this.ws.active;
+    if (!cur || !chart || !doc) return;
+    const tms = this.targetMeasures(cur.model);
+    if (!tms.length) return;
+    const v = await this.ask(`${this.measureNos(cur.model, tms)} を何回くり返す？`, '1', LW + 8, 0);
+    if (v === null) return;
+    const times = Number(v.trim());
+    try {
+      const edits = repeatEdits(doc.lines, chart, Math.min(...tms), Math.max(...tms), times);
+      if (this.commit(cur.model, { lineEdits: edits })) {
+        this.clearSelection();
+        this.ws.toast(`${this.measureNos(cur.model, tms)} を ${times} 回くり返して、後ろに写しました`);
+      }
+    } catch (err) {
+      if (err instanceof MeasureOpError) this.ws.toast(err.message, 'warn');
+      else throw err;
+    }
+  }
+
+  private resample(factor: 2 | 0.5) {
+    const cur = this.current();
+    const chart = this.chartBlock();
+    const doc = this.ws.active;
+    if (!cur || !chart || !doc) return;
+    const tms = this.targetMeasures(cur.model);
+    if (!tms.length) return;
+    try {
+      const edits = resampleEdits(doc.lines, chart, tms, factor);
+      if (this.commit(cur.model, { lineEdits: edits })) {
+        this.ws.toast(`${this.measureNos(cur.model, tms)} の文字数を${factor === 2 ? '2倍' : '半分'}にしました（ノーツの時刻はそのままです）`);
+      }
+    } catch (err) {
+      if (err instanceof MeasureOpError) this.ws.toast(err.message, 'warn');
+      else throw err;
     }
   }
 
@@ -1831,8 +2032,7 @@ export class LanePanel {
     this.popover = null;
   }
 
-  /** 小さな入力欄を出す（Enter で決定、Esc でやめる） */
-  /** 表示中の譜面ブロック（tja の文字の上での）とカーソルの小節 */
+  /** 表示中の譜面ブロック（tja の文字の上での） */
   private chartBlock() {
     const doc = this.ws.active;
     return doc?.parsed.sections[doc.sectionIndex]?.charts[doc.chartIndex] ?? null;
@@ -1884,7 +2084,7 @@ export class LanePanel {
     if (!cur || !chart || !doc) return;
     const p = this.cursorPos(cur.model);
     const m = p ? chart.measures[p.tm] : undefined;
-    const block = m ? blockAtLine(branchBlocks(chart), m.firstLine) : null;
+    const block = m ? blockAtLine(branchBlocks(chart), contentLine(chart, m)) : null;
     if (!block) {
       this.ws.toast('カーソルのある小節は分岐の中にありません', 'warn');
       return;
@@ -1897,6 +2097,7 @@ export class LanePanel {
     }
   }
 
+  /** 小さな入力欄を出す（Enter で決定、Esc でやめる） */
   private ask(label: string, initial: string, x: number, y: number): Promise<string | null> {
     this.closePopover();
     return new Promise((resolve) => {

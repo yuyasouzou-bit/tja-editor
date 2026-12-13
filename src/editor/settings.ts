@@ -5,6 +5,8 @@ import type { CompatMode } from '../core/timing';
 import type { TextEncodingName } from '../core/encoding';
 import type { KeyMap } from '../app/keys';
 
+import type { Rhythm } from '../lanes/rhythms';
+
 export interface Settings {
   /** 時刻計算の互換モード。'auto' = 譜面の COMPAT: ヘッダーに従う（なければ OpenTaiko） */
   compat: 'auto' | CompatMode;
@@ -36,6 +38,8 @@ export interface Settings {
   laneAdvance: boolean;
   /** 分岐のある譜面では、レーンのノーツを 普通・玄人・達人 の3段で見せる */
   laneBranchRows: boolean;
+  /** リズム辞書に登録した自分のリズム */
+  rhythms: Rhythm[];
   /** 自分で選んだドン・カッの音のファイル名（音そのものはブラウザ内に保存） */
   hitSoundDon: string | null;
   hitSoundKa: string | null;
@@ -67,6 +71,7 @@ const DEFAULTS: Settings = {
   laneZoom: 240,
   laneAdvance: true,
   laneBranchRows: true,
+  rhythms: [],
   hitSoundDon: null,
   hitSoundKa: null,
   keymap: {},

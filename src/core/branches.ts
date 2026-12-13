@@ -9,7 +9,7 @@
  * - #BRANCHSTART で区間が始まり、次の #BRANCHSTART・#BRANCHEND・#END で終わる。
  * - #N / #E / #M の後ろの小節が、その分岐の小節になる。
  */
-import type { ChartBlock } from './parser';
+import type { ChartBlock, MeasureInfo } from './parser';
 import type { TextEdit } from './edit';
 
 export interface BranchBlock {
@@ -95,6 +95,37 @@ export function branchBlocks(chart: ChartBlock): BranchBlock[] {
   return out;
 }
 
+const STRUCT = new Set(['#BRANCHSTART', '#BRANCHEND', '#N', '#E', '#M']);
+
+/**
+ * 小節の頭にある、分岐の形を決める命令（#BRANCHSTART・#N・#E・#M・#BRANCHEND）。
+ * 命令はその後ろの小節に含まれるので、分岐の最初の小節や、分岐のすぐ後の小節の頭にはこれらが入っている。
+ */
+export function leadingStructure(chart: ChartBlock, m: MeasureInfo): { line: number; name: string }[] {
+  const out: { line: number; name: string }[] = [];
+  for (let i = m.firstItem; i <= m.lastItem && i >= 0; i++) {
+    const it = chart.items[i];
+    if (!it || it.k === 'notes' || it.k === 'comma') break;
+    if (it.k === 'cmd' && STRUCT.has(it.name)) out.push({ line: it.line, name: it.name });
+  }
+  return out;
+}
+
+/** 分岐の形を決める命令を除いた、小節の最初の行 */
+export function measureStartLine(chart: ChartBlock, m: MeasureInfo): number {
+  const lead = leadingStructure(chart, m);
+  return lead.length ? lead[lead.length - 1].line + 1 : m.firstLine;
+}
+
+/** 小節の中身（ノーツかカンマ）がある最初の行 */
+export function contentLine(chart: ChartBlock, m: MeasureInfo): number {
+  for (let i = m.firstItem; i <= m.lastItem && i >= 0; i++) {
+    const it = chart.items[i];
+    if (it && (it.k === 'notes' || it.k === 'comma')) return it.line;
+  }
+  return m.lastLine;
+}
+
 /** 行が分岐の区間（#BRANCHSTART〜最後の行）の中か */
 export function blockAtLine(blocks: readonly BranchBlock[], line: number): BranchBlock | null {
   return blocks.find((b) => line >= b.startLine && line <= b.lastLine) ?? null;
@@ -114,8 +145,9 @@ export function makeBranchEdits(lines: readonly string[], chart: ChartBlock, a: 
   if (!ma || !mb) throw new BranchEditError('小節が見つかりません');
   if (mb.commaLine < 0) throw new BranchEditError('カンマで閉じていない小節は分岐にできません');
   const blocks = branchBlocks(chart);
+  const start = measureStartLine(chart, ma);
   for (const bl of blocks) {
-    if (ma.firstLine <= bl.lastLine && mb.lastLine >= bl.startLine) {
+    if (start <= bl.lastLine && mb.lastLine >= bl.startLine) {
       throw new BranchEditError('もう分岐になっている小節が入っています（分岐の中に分岐は作れません）');
     }
   }
@@ -124,14 +156,14 @@ export function makeBranchEdits(lines: readonly string[], chart: ChartBlock, a: 
   const cr = last.endsWith('\r') ? '\r' : '';
   const strip = (s: string) => (s.endsWith('\r') ? s.slice(0, -1) : s);
   const body: string[] = [];
-  for (let i = ma.firstLine; i <= mb.lastLine; i++) body.push(strip(lines[i]));
+  for (let i = start; i <= mb.lastLine; i++) body.push(strip(lines[i]));
   const eol = cr ? '\r\n' : '\n';
   const c = cond.trim() || 'p,80,90';
   const head = `#BRANCHSTART ${c}${eol}#N${eol}`;
   const tail = ['#E', ...body, '#M', ...body, '#BRANCHEND'].map((s) => '\n' + s + cr).join('');
   const lastLen = (lines[mb.lastLine] ?? '').length;
   return [
-    { line: ma.firstLine, from: 0, to: 0, insert: head },
+    { line: start, from: 0, to: 0, insert: head },
     { line: mb.lastLine, from: lastLen, to: lastLen, insert: tail },
   ];
 }
