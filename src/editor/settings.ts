@@ -6,6 +6,7 @@ import type { TextEncodingName } from '../core/encoding';
 import type { KeyMap } from '../app/keys';
 
 import type { Rhythm } from '../lanes/rhythms';
+import type { StreamGap } from '../stats/hands';
 
 export interface Settings {
   /** 時刻計算の互換モード。'auto' = 譜面の COMPAT: ヘッダーに従う（なければ OpenTaiko） */
@@ -55,6 +56,8 @@ export interface Settings {
   recordLatencyMs: number;
   /** 密度の「1秒ごと」: 'sliding'=前後0.5秒のなめらかな値 / 'bucket'=1秒ずつ区切った値 */
   densitySecond: 'sliding' | 'bucket';
+  /** 運手の分析：となりのノーツとの間がこの音符以下なら「つながり」とする（0 = 全部つなげる） */
+  handGap: StreamGap;
 }
 
 const DEFAULTS: Settings = {
@@ -82,6 +85,7 @@ const DEFAULTS: Settings = {
   recordDoubleMs: 30,
   recordLatencyMs: 0,
   densitySecond: 'sliding',
+  handGap: 16,
 };
 
 const KEY = 'tja-editor.settings.v1';

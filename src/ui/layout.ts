@@ -5,7 +5,7 @@
  */
 import { createDockview, themeDark, type DockviewApi, type IContentRenderer } from 'dockview-core';
 
-export type PanelId = 'text' | 'preview' | 'lanes' | 'density' | 'scroll' | 'check' | 'diff' | 'songs';
+export type PanelId = 'text' | 'preview' | 'lanes' | 'density' | 'hands' | 'scroll' | 'check' | 'diff' | 'songs';
 
 export interface PanelDef {
   id: PanelId;
@@ -140,7 +140,7 @@ export class Layout {
         position: { referencePanel: 'preview', direction: 'below' },
         initialHeight: Math.round(h * 0.52),
       });
-      for (const id of ['density', 'scroll', 'check', 'diff'] as const) {
+      for (const id of ['density', 'hands', 'scroll', 'check', 'diff'] as const) {
         if (!byId.has(id)) continue;
         api.addPanel({
           id,
