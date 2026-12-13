@@ -10,6 +10,7 @@ import { TextPanel } from './text/textPanel';
 import { PreviewPanel } from './preview/previewPanel';
 import { LanePanel } from './lanes/lanePanel';
 import { DensityPanel } from './stats/densityPanel';
+import { ScrollPanel } from './gimmick/scrollPanel';
 import { CheckPanel } from './check/checkPanel';
 import { DiffPanel } from './diff/diffPanel';
 import { SongsPanel } from './songs/songsPanel';
@@ -28,6 +29,7 @@ const text = new TextPanel(ws, {
 preview = new PreviewPanel(ws);
 const lanes = new LanePanel(ws);
 const density = new DensityPanel(ws);
+const scrollGraph = new ScrollPanel(ws);
 const check = new CheckPanel(ws, { jump: (it) => controller.jumpTo(it) });
 const diff = new DiffPanel(ws, {
   jump: (line, section, chart, branch) => controller.jumpTo({ severity: 'info', message: '', line, section, chart, branch }),
@@ -48,6 +50,7 @@ mount(App, {
         { id: 'preview', title: 'プレビュー', element: preview.element },
         { id: 'lanes', title: 'レーン', element: lanes.element },
         { id: 'density', title: '密度', element: density.element },
+        { id: 'scroll', title: 'スクロール', element: scrollGraph.element },
         { id: 'check', title: 'チェック', element: check.element },
         { id: 'diff', title: '差分', element: diff.element },
         { id: 'songs', title: '曲一覧', element: songs.element },

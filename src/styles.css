@@ -962,3 +962,32 @@ dialog.settings .buttons.left {
   text-align: right;
   min-width: 7em;
 }
+.gimmick-pop {
+  width: 280px;
+}
+.gimmick-pop .rhythm-title {
+  margin-top: 4px;
+}
+.gimmick-form {
+  flex-direction: column;
+  align-items: stretch;
+  width: 320px;
+}
+.gimmick-form label {
+  justify-content: space-between;
+}
+.gimmick-form input[type='checkbox'] {
+  width: auto;
+}
+.gimmick-form label:has(input[type='checkbox']) {
+  justify-content: flex-start;
+}
+.gimmick-info {
+  color: var(--fg2);
+  line-height: 1.5;
+}
+.gimmick-btns {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}

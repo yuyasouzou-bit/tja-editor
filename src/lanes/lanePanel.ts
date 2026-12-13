@@ -23,6 +23,35 @@ import { NoteKind } from '../core/notes';
 import { formatTime, stateAtTime } from '../editor/query';
 import { laneModel, notePos, posKey, type LaneModel, type Pos } from './model';
 import { buildLaneEdits, DEFAULT_BALLOON, type EditContext, type LaneChange, type NotePlace } from './ops';
+import {
+  EASE_LABELS,
+  GimmickError,
+  alternateScroll,
+  eventPos,
+  hispeedSection,
+  keepVisualSpeed,
+  modeAt,
+  num,
+  perNoteScroll,
+  readScroll,
+  reverseScroll,
+  scrollAt,
+  scrollCurve,
+  scrollForVisual,
+  scrollText,
+  verticalScroll,
+  visualBpm,
+  type Ease,
+} from '../gimmick/scrollOps';
+import { bpmPointAt, ScrollMode } from '../core/timing';
+import type { Complex } from '../core/numbers';
+import type { ParsedTja } from '../core/parser';
+
+type FormField =
+  | { kind: 'text'; key: string; label: string; value: string }
+  | { kind: 'select'; key: string; label: string; value: string; options: [string, string][] }
+  | { kind: 'check'; key: string; label: string; value: boolean }
+  | { kind: 'info'; text: string; key?: string };
 
 export const GRIDS = [4, 8, 12, 16, 24, 32, 48, 64, 96, 192] as const;
 
@@ -236,6 +265,12 @@ export class LanePanel {
       ws.updateSettings({ laneOnsets: !ws.settings.laneOnsets }),
     );
     mbar.append(this.onsetBtn);
+    const gimmickBtn = mk('ギミック', 'スクロールのギミック：ノーツごとの SCROLL・二重スクロール・カーブ・見た目の速さの計算・停止や逆走のひな形', () => {});
+    gimmickBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.openGimmicks(gimmickBtn);
+    });
+    mbar.append(gimmickBtn);
     bar.append(mbar);
     this.info = document.createElement('span');
     this.info.className = 'lane-info';
@@ -1806,6 +1841,397 @@ export class LanePanel {
       return true;
     }
     return false;
+  }
+
+  // ---------------------------------------------------------------- ギミック（スクロール）
+
+  private openGimmicks(anchor: HTMLElement) {
+    if (this.popover?.classList.contains('gimmick-pop')) {
+      this.closePopover();
+      return;
+    }
+    this.closePopover();
+    const box = document.createElement('div');
+    box.className = 'lane-popover rhythm-pop gimmick-pop';
+    const wrap = this.canvas.parentElement!;
+    const ar = anchor.getBoundingClientRect();
+    const wr = wrap.getBoundingClientRect();
+    const x = Math.max(4, Math.min(ar.left - wr.left, this.w - 290));
+    box.style.left = `${x}px`;
+    box.style.top = '4px';
+    const list = document.createElement('div');
+    list.className = 'rhythm-list';
+    const head = (text: string) => {
+      const h = document.createElement('div');
+      h.className = 'rhythm-title';
+      h.textContent = text;
+      list.append(h);
+    };
+    const item = (label: string, title: string, fn: () => void) => {
+      const b = document.createElement('button');
+      b.className = 'rhythm-use';
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener('click', () => {
+        this.closePopover();
+        this.element.focus();
+        fn();
+      });
+      list.append(b);
+    };
+    head('スクロールの速さ（選んだノーツ）');
+    item('選んだノーツの SCROLL を変える…', '選んだノーツだけ SCROLL を変えて、後ろは元に戻す（#SCROLL を自動で入れます）', () => void this.gPerNote(x));
+    item('二重スクロール（1つおき）…', '選んだノーツの2つ目から1つおきに、別の SCROLL にする', () => void this.gAlternate(x));
+    head('スクロールのカーブ（選んだ範囲）');
+    item('少しずつ変える…', '範囲の始めから終わりまで、SCROLL を少しずつ変える（例：0.5 → 2.0）', () => void this.gCurve(x));
+    head('見た目の速さ');
+    item('見た目の速さから SCROLL を出す…', '「BPM × SCROLL」が同じなら同じ速さで流れます。目標の速さから SCROLL を計算して入れる', () => void this.gVisual(x));
+    item('BPM が変わっても速さを保つ（範囲）', '範囲の中の BPM が変わる所に #SCROLL を入れて、見た目の流れる速さを範囲の始めのまま保つ', () => this.gKeepVisual());
+    head('ひな形');
+    item('停止（範囲の間止める）', '範囲の間、画面のノーツを止める（#HBSCROLL と #HISPEED 0 を使います）', () => this.gHispeed(0));
+    item('途中で速さを変える…（範囲）', '範囲の間だけ、画面のノーツ全部の流れる速さを何倍かにする（#HISPEED を使います）', () => void this.gHispeedAsk(x));
+    item('逆走（選んだノーツ）', '選んだノーツを反対側から流す（SCROLL をマイナスにする）', () => this.gSimple('reverse'));
+    item('下から来る（選んだノーツ）', '選んだノーツを下から来るようにする（SCROLL を 0+□i にする。OpenTaiko の向き）', () => this.gSimple('below'));
+    item('上から来る（選んだノーツ）', '選んだノーツを上から来るようにする（SCROLL を 0-□i にする。OpenTaiko の向き）', () => this.gSimple('above'));
+    box.append(list);
+    box.addEventListener('pointerdown', (e) => e.stopPropagation());
+    box.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.closePopover();
+        this.element.focus();
+      }
+    });
+    wrap.append(box);
+    this.popover = box;
+    const outside = (e: PointerEvent) => {
+      if (this.popover !== box) {
+        document.removeEventListener('pointerdown', outside, true);
+        return;
+      }
+      if (!box.contains(e.target as Node) && e.target !== anchor) {
+        document.removeEventListener('pointerdown', outside, true);
+        this.closePopover();
+      }
+    };
+    document.addEventListener('pointerdown', outside, true);
+  }
+
+  /** ギミックの操作を1回の書き換えとして入れる。うまくいけば true */
+  private gRun(make: (model: LaneModel, lines: readonly string[], parsed: ParsedTja) => LaneChange, done: string): boolean {
+    const cur = this.current();
+    const doc = this.ws.active;
+    if (!cur || !doc) return false;
+    let change: LaneChange;
+    try {
+      change = make(cur.model, doc.lines, doc.parsed);
+    } catch (err) {
+      if (err instanceof GimmickError || err instanceof EditError) {
+        this.ws.toast(err.message, 'warn');
+        return false;
+      }
+      throw err;
+    }
+    if (!this.commit(cur.model, change)) return false;
+    this.ws.toast(done);
+    return true;
+  }
+
+  private gTargets(model: LaneModel): number[] {
+    return this.selectedIndices(model, true);
+  }
+
+  private gRange(model: LaneModel): { a: Pos; b: Pos } {
+    if (!this.range || model.cmp(this.range.a, this.range.b) >= 0) throw new GimmickError('先にレーンで範囲を選んでください（ドラッグか Shift+←→）');
+    return this.range;
+  }
+
+  /** 選んだノーツのうち最初のノーツの SCROLL（入力欄の初めの値に使う） */
+  private gFirstScroll(model: LaneModel): Complex {
+    const idx = this.gTargets(model).sort((x, y) => model.cmp(notePos(model.notes[x]), notePos(model.notes[y])));
+    const n = idx.length ? model.notes[idx[0]] : null;
+    return n ? { re: n.scrollRe, im: n.scrollIm } : { re: 1, im: 0 };
+  }
+
+  private needSelection(model: LaneModel): boolean {
+    if (this.gTargets(model).length) return true;
+    this.ws.toast('先にレーンでノーツを選んでください（クリック・ドラッグ・Shift+←→）', 'warn');
+    return false;
+  }
+
+  private async gPerNote(x: number) {
+    const cur = this.current();
+    if (!cur || !this.needSelection(cur.model)) return;
+    const v = await this.openForm('選んだノーツの SCROLL', [{ kind: 'text', key: 'v', label: 'SCROLL（1+2i のような複素数も可）', value: scrollText(this.gFirstScroll(cur.model)) }], 'まとめて変える', x);
+    if (!v) return;
+    const s = readScroll(v.v);
+    if (!s) return this.ws.toast('SCROLL の数が読めません', 'warn');
+    this.gRun((m, lines, parsed) => perNoteScroll(m, parsed, lines, this.gTargets(m), () => s), `選んだノーツの SCROLL を ${scrollText(s)} にしました（後ろは元に戻します）`);
+  }
+
+  private async gAlternate(x: number) {
+    const cur = this.current();
+    if (!cur || !this.needSelection(cur.model)) return;
+    const base = this.gFirstScroll(cur.model);
+    const v = await this.openForm(
+      '二重スクロール（1つおき）',
+      [
+        { kind: 'info', text: `1つ目・3つ目…はそのまま（いま ${scrollText(base)}）。2つ目・4つ目…を下の値にします。` },
+        { kind: 'text', key: 'v', label: '2つ目からの SCROLL', value: scrollText({ re: base.re * 2, im: base.im * 2 }) },
+      ],
+      '入れる',
+      x,
+    );
+    if (!v) return;
+    const s = readScroll(v.v);
+    if (!s) return this.ws.toast('SCROLL の数が読めません', 'warn');
+    this.gRun((m, lines, parsed) => alternateScroll(m, parsed, lines, this.gTargets(m), s), `1つおきに SCROLL ${scrollText(s)} を入れました`);
+  }
+
+  private async gCurve(x: number) {
+    const cur = this.current();
+    if (!cur) return;
+    let r: { a: Pos; b: Pos };
+    try {
+      r = this.gRange(cur.model);
+    } catch (err) {
+      if (err instanceof GimmickError) return this.ws.toast(err.message, 'warn');
+      throw err;
+    }
+    const doc = this.ws.active;
+    if (!doc) return;
+    const from = scrollAt(cur.model, doc.parsed, r.a, true);
+    const v = await this.openForm(
+      'スクロールのカーブ',
+      [
+        { kind: 'text', key: 'from', label: '始めの SCROLL', value: scrollText(from) },
+        { kind: 'text', key: 'to', label: '終わりの SCROLL', value: scrollText({ re: from.re * 2, im: from.im * 2 }) },
+        { kind: 'select', key: 'ease', label: '変わり方', value: 'linear', options: (Object.keys(EASE_LABELS) as Ease[]).map((k) => [k, EASE_LABELS[k]]) },
+        { kind: 'select', key: 'step', label: '入れる所', value: 'notes', options: [['notes', 'ノーツごと'], ['4', '4分ごと'], ['8', '8分ごと'], ['16', '16分ごと'], ['32', '32分ごと']] },
+        { kind: 'check', key: 'restore', label: '範囲の後ろは元の SCROLL に戻す', value: true },
+      ],
+      '入れる',
+      x,
+    );
+    if (!v) return;
+    const f = readScroll(v.from);
+    const t = readScroll(v.to);
+    if (!f || !t) return this.ws.toast('SCROLL の数が読めません', 'warn');
+    const step = v.step === 'notes' ? 'notes' : Number(v.step);
+    this.gRun(
+      (m, lines, parsed) => scrollCurve(m, parsed, lines, r.a, r.b, { from: f, to: t, ease: v.ease as Ease, step, restore: v.restore === 'true' }),
+      `SCROLL を ${scrollText(f)} から ${scrollText(t)} へ少しずつ変えました`,
+    );
+  }
+
+  private async gVisual(x: number) {
+    const cur = this.current();
+    const doc = this.ws.active;
+    if (!cur || !doc) return;
+    const model = cur.model;
+    const targets = this.gTargets(model);
+    const p = this.cursorPos(model);
+    if (!targets.length && !p) return;
+    const time = targets.length ? model.timeAt(notePos(model.notes[targets.slice().sort((a, b) => model.cmp(notePos(model.notes[a]), notePos(model.notes[b])))[0]])) : model.timeAt(p!);
+    const bpm = bpmPointAt(cur.t.bpmPoints[model.branch], time + 0.0005).bpm;
+    const s = targets.length ? this.gFirstScroll(model) : scrollAt(model, doc.parsed, p!, true);
+    const mode = targets.length ? modeAt(model, notePos(model.notes[targets[0]])).mode : modeAt(model, p!).mode;
+    const vis = visualBpm(bpm, s);
+    const where = targets.length ? `選んだノーツ（${targets.length}個）` : 'カーソルの位置';
+    const fields: FormField[] = [
+      { kind: 'info', text: `${where}：BPM ${num(bpm)} × SCROLL ${scrollText(s)} ＝ 見た目の速さ ${num(vis)}` },
+      { kind: 'text', key: 'v', label: '目標の見た目の速さ', value: num(vis) },
+      { kind: 'info', key: 'out', text: '' },
+    ];
+    if (mode !== ScrollMode.Normal) fields.push({ kind: 'info', text: mode === ScrollMode.BM ? 'ここは #BMSCROLL なので、SCROLL を変えても見た目は変わりません。' : 'ここは #HBSCROLL なので、見た目の速さは BPM × HISPEED × SCROLL で決まります。' });
+    const calc = (vals: Record<string, string>) => {
+      const target = Number(vals.v);
+      if (!vals.v.trim() || !Number.isFinite(target)) return '数を入れてください';
+      try {
+        const ns = scrollForVisual(target, bpm, s);
+        const nb = Math.abs(s.re) + Math.abs(s.im) > 0 ? target / Math.hypot(s.re, s.im) : NaN;
+        return `→ SCROLL ${scrollText(ns)} にすると同じ速さ（SCROLL をそのままにするなら BPM ${num(nb)} と同じ。BPM を変えるとノーツの時刻も変わるので、ここでは入れません）`;
+      } catch {
+        return '計算できません';
+      }
+    };
+    const v = await this.openForm('見た目の速さから SCROLL を出す', fields, targets.length ? '選んだノーツに入れる' : 'カーソルの位置に入れる', x, calc);
+    if (!v) return;
+    const target = Number(v.v);
+    if (!v.v.trim() || !Number.isFinite(target)) return this.ws.toast('数が読めません', 'warn');
+    if (targets.length) {
+      this.gRun(
+        (m, lines, parsed) => perNoteScroll(m, parsed, lines, this.gTargets(m), (n) => scrollForVisual(target, n.bpm, { re: n.scrollRe, im: n.scrollIm })),
+        `選んだノーツの見た目の速さを ${num(target)} にしました`,
+      );
+      return;
+    }
+    const at = p!;
+    this.gRun((m, lines) => {
+      const ns = scrollForVisual(target, bpm, s);
+      const same = m.events.find((e) => e.type === 'scroll' && m.cmp(eventPos(e), at) === 0);
+      if (same) return { lineEdits: [editCommandArg(lines, same.line, scrollText(ns))] };
+      return { commands: [{ p: at, text: `#SCROLL ${scrollText(ns)}` }] };
+    }, `カーソルの位置に SCROLL を入れました（見た目の速さ ${num(target)}）`);
+  }
+
+  private gKeepVisual() {
+    this.gRun((m, lines, parsed) => {
+      const r = this.gRange(m);
+      return keepVisualSpeed(m, parsed, lines, r.a, r.b);
+    }, 'BPM が変わる所に #SCROLL を入れて、見た目の速さを保つようにしました');
+  }
+
+  private async gHispeedAsk(x: number) {
+    const cur = this.current();
+    if (!cur) return;
+    if (!this.range || cur.model.cmp(this.range.a, this.range.b) >= 0) return this.ws.toast('先にレーンで範囲を選んでください（ドラッグか Shift+←→）', 'warn');
+    const v = await this.openForm(
+      '途中で速さを変える',
+      [
+        { kind: 'info', text: '範囲の間だけ、画面のノーツ全部の流れる速さを何倍かにします。ノーツが判定枠に来る時刻は変わりません。' },
+        { kind: 'text', key: 'k', label: '速さの倍率（0 で停止）', value: '2' },
+      ],
+      '入れる',
+      x,
+    );
+    if (!v) return;
+    const k = Number(v.k);
+    if (!v.k.trim() || !Number.isFinite(k)) return this.ws.toast('倍率の数が読めません', 'warn');
+    this.gHispeed(k);
+  }
+
+  private gHispeed(k: number) {
+    let info: { notesInside: number; addedHb: boolean } | null = null;
+    const ok = this.gRun((m) => {
+      const r = this.gRange(m);
+      const res = hispeedSection(m, r.a, r.b, k);
+      info = res;
+      return res.change;
+    }, k === 0 ? '範囲の間、ノーツが止まるようにしました' : `範囲の間、流れる速さを ${num(k)} 倍にしました`);
+    if (!ok || !info) return;
+    const { notesInside, addedHb } = info as { notesInside: number; addedHb: boolean };
+    const notes: string[] = [];
+    if (addedHb) notes.push('#HBSCROLL を入れたので、ここから後ろは HB スクロールで流れます');
+    if (k === 0 && notesInside > 0) notes.push(`止める範囲の中にノーツが ${notesInside} 個あり、止まっている間は判定枠に重なって見えます`);
+    if (notes.length) this.ws.toast(notes.join('。') + '。', 'warn');
+  }
+
+  private gSimple(kind: 'reverse' | 'below' | 'above') {
+    const cur = this.current();
+    if (!cur || !this.needSelection(cur.model)) return;
+    if (kind === 'reverse') this.gRun((m, lines, parsed) => reverseScroll(m, parsed, lines, this.gTargets(m)), '選んだノーツを逆走にしました');
+    else this.gRun((m, lines, parsed) => verticalScroll(m, parsed, lines, this.gTargets(m), kind), `選んだノーツが${kind === 'below' ? '下' : '上'}から来るようにしました（OpenTaiko の向き）`);
+  }
+
+  /** いくつかの入力欄をまとめて出す（Enter・ボタンで決定、Esc でやめる） */
+  private openForm(title: string, fields: FormField[], okLabel: string, x: number, live?: (vals: Record<string, string>) => string): Promise<Record<string, string> | null> {
+    this.closePopover();
+    return new Promise((resolve) => {
+      const box = document.createElement('form');
+      box.className = 'lane-popover gimmick-form';
+      const h = document.createElement('div');
+      h.className = 'rhythm-title';
+      h.textContent = title;
+      box.append(h);
+      const getters: Record<string, () => string> = {};
+      let outEl: HTMLElement | null = null;
+      let first: HTMLInputElement | null = null;
+      for (const f of fields) {
+        if (f.kind === 'info') {
+          const d = document.createElement('div');
+          d.className = 'gimmick-info';
+          d.textContent = f.text;
+          if (f.key === 'out') outEl = d;
+          box.append(d);
+          continue;
+        }
+        const l = document.createElement('label');
+        if (f.kind === 'check') {
+          const c = document.createElement('input');
+          c.type = 'checkbox';
+          c.checked = f.value;
+          getters[f.key] = () => String(c.checked);
+          l.append(c, document.createTextNode(f.label));
+        } else if (f.kind === 'select') {
+          const s = document.createElement('select');
+          for (const [val, text] of f.options) {
+            const o = document.createElement('option');
+            o.value = val;
+            o.textContent = text;
+            s.append(o);
+          }
+          s.value = f.value;
+          getters[f.key] = () => s.value;
+          l.append(document.createTextNode(f.label), s);
+        } else {
+          const input = document.createElement('input');
+          input.value = f.value;
+          input.spellcheck = false;
+          getters[f.key] = () => input.value;
+          first ??= input;
+          l.append(document.createTextNode(f.label), input);
+        }
+        box.append(l);
+      }
+      const vals = () => Object.fromEntries(Object.entries(getters).map(([k, g]) => [k, g()]));
+      const refresh = () => {
+        if (live && outEl) outEl.textContent = live(vals());
+      };
+      box.addEventListener('input', refresh);
+      box.addEventListener('change', refresh);
+      refresh();
+      const btns = document.createElement('div');
+      btns.className = 'gimmick-btns';
+      const ok = document.createElement('button');
+      ok.type = 'submit';
+      ok.textContent = okLabel;
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.textContent = 'やめる';
+      btns.append(ok, cancel);
+      box.append(btns);
+      const wrap = this.canvas.parentElement!;
+      box.style.left = `${Math.max(4, Math.min(x, this.w - 330))}px`;
+      box.style.top = '4px';
+      let done = false;
+      const finish = (v: Record<string, string> | null) => {
+        if (done) return;
+        done = true;
+        document.removeEventListener('pointerdown', outside, true);
+        this.closePopover();
+        this.element.focus();
+        resolve(v);
+      };
+      const outside = (e: PointerEvent) => {
+        if (this.popover !== box) {
+          finish(null);
+          return;
+        }
+        if (!box.contains(e.target as Node)) finish(null);
+      };
+      box.addEventListener('submit', (e) => {
+        e.preventDefault();
+        finish(vals());
+      });
+      cancel.addEventListener('click', () => finish(null));
+      box.addEventListener('pointerdown', (e) => e.stopPropagation());
+      box.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          finish(null);
+        }
+      });
+      wrap.append(box);
+      this.popover = box;
+      setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
+      if (first) {
+        first.focus();
+        first.select();
+      } else ok.focus();
+    });
   }
 
   // ---------------------------------------------------------------- リズム辞書・小節の操作

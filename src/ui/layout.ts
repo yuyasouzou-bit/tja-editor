@@ -5,7 +5,7 @@
  */
 import { createDockview, themeDark, type DockviewApi, type IContentRenderer } from 'dockview-core';
 
-export type PanelId = 'text' | 'preview' | 'lanes' | 'density' | 'check' | 'diff' | 'songs';
+export type PanelId = 'text' | 'preview' | 'lanes' | 'density' | 'scroll' | 'check' | 'diff' | 'songs';
 
 export interface PanelDef {
   id: PanelId;
@@ -108,7 +108,7 @@ export class Layout {
     if (saved) {
       try {
         api.fromJSON(JSON.parse(saved));
-        // 後から増えたウィンドウ（密度・チェック・差分）は、レーンと同じ場所にタブで足す
+        // 後から増えたウィンドウ（密度・スクロール・チェック・差分）は、レーンと同じ場所にタブで足す
         for (const p of this.panels) {
           // 曲一覧はテキストと同じ場所に足す
           const ref = p.id === 'songs' && api.getPanel('text') ? 'text' : 'lanes';
@@ -140,7 +140,7 @@ export class Layout {
         position: { referencePanel: 'preview', direction: 'below' },
         initialHeight: Math.round(h * 0.52),
       });
-      for (const id of ['density', 'check', 'diff'] as const) {
+      for (const id of ['density', 'scroll', 'check', 'diff'] as const) {
         if (!byId.has(id)) continue;
         api.addPanel({
           id,
