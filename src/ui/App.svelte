@@ -9,6 +9,7 @@
   import type { Toast } from '../editor/workspace';
   import { lastHeaderValue } from '../core/parser';
   import { KEY_ACTIONS, bindingFromEvent, bindingsOf, keyLabel, type KeyAction } from '../app/keys';
+  import { roundBpm } from '../audio/tap';
 
   let { c, layoutHost }: { c: AppController; layoutHost: (el: HTMLElement) => void } = $props();
   const ws = $derived(c.ws);
@@ -42,6 +43,8 @@
   let metronome = $state(false);
   let looping = $state(false);
   let recording = $state(false);
+  let tapInfo = $state<{ bpm: number | null; count: number }>({ bpm: null, count: 0 });
+  const tapText = $derived(tapInfo.count === 0 ? 'BPM —' : tapInfo.bpm && tapInfo.count >= 2 ? `BPM ${roundBpm(tapInfo.bpm)}` : '叩いて…');
   let capturing = $state<{ id: KeyAction; idx: number } | null>(null);
 
   /** キーの割り当てを変える：次に押したキーを覚える */
@@ -112,6 +115,7 @@
       ws.playback.events.on('seek', updateTime),
       ws.playback.events.on('metronome', (m) => (metronome = m)),
       ws.playback.events.on('loop', (l) => (looping = !!l)),
+      c.tapEvents.on('tap', (v) => (tapInfo = v)),
       ...(c.lanes ? [c.lanes.events.on('recording', (r) => (recording = r))] : []),
     ];
     c.ui = {
@@ -252,6 +256,11 @@
       <button onclick={(e) => c.stepOffset(-1, e.shiftKey ? 0.1 : 0.01)} disabled={!doc} title="OFFSET を −0.01 秒（O。Shift で −0.1）">−</button>
       <span class="val" title="OFFSET（秒）">OFFSET {offsetText}</span>
       <button onclick={(e) => c.stepOffset(1, e.shiftKey ? 0.1 : 0.01)} disabled={!doc} title="OFFSET を ＋0.01 秒（P。Shift で ＋0.1）">＋</button>
+      <button onclick={() => void c.estimateOffset()} disabled={!doc} title="曲の音の立ち上がりとノーツを比べて、OFFSET を推定する（曲の読み込みが必要）">推定</button>
+    </div>
+    <div class="group">
+      <button onclick={() => c.tap()} title="曲に合わせて叩くと BPM を測ります（T。2秒あけると測り直し）">タップ</button>
+      <button class="val tapval" onclick={() => void c.applyTapBpm()} disabled={!doc || !tapInfo.bpm || tapInfo.count < 4} title="押すと、測った BPM を BPM: に入れます（確かめてから）">{tapText}{tapInfo.count >= 2 ? `（${tapInfo.count}）` : ''}</button>
       <button class:on={metronome} onclick={() => c.toggleMetronome()} title="メトロノーム（M）">メトロノーム</button>
       <button class:on={looping} onclick={() => c.toggleLoop()} disabled={!doc} title="区間ループ（L）。レーンで選んだ範囲、なければ今の小節をくり返す">ループ</button>
       <button class:rec={recording} onclick={() => c.toggleRecord()} disabled={!doc} title="リアルタイム打ち込み（Ctrl+R）。再生中に 8キーで叩くとノーツが入る">● 録音</button>

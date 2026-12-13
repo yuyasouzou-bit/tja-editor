@@ -881,3 +881,10 @@ dialog.settings .buttons.left {
   border-top: 1px solid var(--line);
   margin: 3px 0;
 }
+.toolbar .tapval {
+  min-width: 7.5em;
+}
+.toolbar .tapval:disabled {
+  opacity: 1;
+  cursor: default;
+}

@@ -38,6 +38,8 @@ export interface Settings {
   laneAdvance: boolean;
   /** 分岐のある譜面では、レーンのノーツを 普通・玄人・達人 の3段で見せる */
   laneBranchRows: boolean;
+  /** レーンの波形に、曲の音の立ち上がりの印を出す */
+  laneOnsets: boolean;
   /** リズム辞書に登録した自分のリズム */
   rhythms: Rhythm[];
   /** 自分で選んだドン・カッの音のファイル名（音そのものはブラウザ内に保存） */
@@ -71,6 +73,7 @@ const DEFAULTS: Settings = {
   laneZoom: 240,
   laneAdvance: true,
   laneBranchRows: true,
+  laneOnsets: false,
   rhythms: [],
   hitSoundDon: null,
   hitSoundKa: null,

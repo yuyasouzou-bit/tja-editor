@@ -23,6 +23,7 @@ export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'L', label: '区間ループ（レーンで選んだ範囲、なければ今の小節）。もう一度で解除', where: '全体' },
   { keys: 'M', label: 'メトロノームの入／切', where: '全体' },
   { keys: 'O / P', label: 'OFFSET を −0.01／＋0.01 秒（Shift で 0.1 秒）。OFFSET: の行だけ書き換えます', where: '全体' },
+  { keys: 'T', label: 'タップで BPM を測る（曲に合わせて4回以上叩く。上の「タップ」の数字を押すと BPM: に入れられます）', where: '全体' },
   { keys: 'Alt+1 / 2 / 3', label: '分岐を 普通／玄人／達人 に切り替える（レーン・テキスト・プレビュー・密度がそろって切り替わる）', where: '全体' },
   { keys: 'Ctrl+R', label: 'リアルタイム打ち込み（録音）の開始／終わり。再生中に 8キーで叩くとノーツが入る', where: '全体' },
   { keys: 'D F J K', label: 'カーソルの位置にドンを置く（Shift で大ドン）。キーは「設定」で変えられます', where: 'レーン' },
@@ -171,6 +172,10 @@ export function installShortcuts(c: AppController): void {
         case 'offsetUp':
           e.preventDefault();
           c.stepOffset(action === 'offsetUp' ? 1 : -1, e.shiftKey ? 0.1 : 0.01);
+          return;
+        case 'tapBpm':
+          e.preventDefault();
+          if (!e.repeat) c.tap();
           return;
       }
       switch (e.code) {

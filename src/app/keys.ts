@@ -19,7 +19,8 @@ export type KeyAction =
   | 'metronome'
   | 'record'
   | 'offsetDown'
-  | 'offsetUp';
+  | 'offsetUp'
+  | 'tapBpm';
 
 export interface KeyActionDef {
   id: KeyAction;
@@ -45,6 +46,7 @@ export const KEY_ACTIONS: KeyActionDef[] = [
   { id: 'record', label: 'リアルタイム打ち込み（録音）', defaults: ['Ctrl+KeyR'] },
   { id: 'offsetDown', label: 'OFFSET を −0.01 秒（Shift で −0.1）', defaults: ['KeyO'], loose: true },
   { id: 'offsetUp', label: 'OFFSET を ＋0.01 秒（Shift で ＋0.1）', defaults: ['KeyP'], loose: true },
+  { id: 'tapBpm', label: 'タップで BPM を測る', defaults: ['KeyT'] },
 ];
 
 export type KeyMap = Partial<Record<KeyAction, string[]>>;

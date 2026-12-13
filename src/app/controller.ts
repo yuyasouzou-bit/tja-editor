@@ -15,6 +15,10 @@ import type { HeaderItem } from '../core/parser';
 import type { LanePanel } from '../lanes/lanePanel';
 import type { CheckItem } from '../check/chartCheck';
 import { BRANCH_NAMES } from '../core/timing';
+import { isComboNote } from '../core/notes';
+import { estimateShift, onsetsOf } from '../audio/onsets';
+import { roundBpm, TapTempo } from '../audio/tap';
+import { Emitter } from '../editor/emitter';
 import {
   canOpenFolder,
   collectFiles,
@@ -296,13 +300,21 @@ export class AppController {
 
   /** OFFSET を dir × step 秒ずらす（OFFSET: の行の値だけを書き換える） */
   stepOffset(dir: -1 | 1, step = 0.01): void {
+    const value = this.writeHeader('OFFSET', (old) => shiftOffsetValue(old ?? '0', dir * step), 'input.offset');
+    if (value !== null) this.ws.toast(`OFFSET ${value}`);
+  }
+
+  /**
+   * ヘッダー（OFFSET: や BPM: など）の値を書き換える。最後に書かれた行を変える。
+   * 無いときは、BPM の行の下（BPM 自身なら1行目）に作る。書いた値を返す。
+   */
+  private writeHeader(key: string, compute: (old: string | null) => string, userEvent: string): string | null {
     const doc = this.ws.active;
-    if (!doc) return;
+    if (!doc) return null;
     const p = doc.parsed;
-    const delta = dir * step;
     let h: HeaderItem | undefined;
     for (let i = p.allHeaders.length - 1; i >= 0; i--) {
-      if (p.allHeaders[i].key === 'OFFSET') {
+      if (p.allHeaders[i].key === key) {
         h = p.allHeaders[i];
         break;
       }
@@ -310,21 +322,88 @@ export class AppController {
     let changes: { from: number; to: number; insert: string };
     let value: string;
     if (h) {
-      value = shiftOffsetValue(h.value, delta);
+      value = compute(h.value);
       const e = editHeaderValue(doc.lines, h, value);
       const from = doc.state.doc.line(e.line + 1).from;
       changes = { from: from + e.from, to: from + e.to, insert: e.insert };
     } else {
-      // OFFSET が無いときは、BPM の行の下（無ければ1行目）に作る
-      value = shiftOffsetValue('0', delta);
-      const bpm = p.globalHeaders.find((x) => x.key === 'BPM');
+      value = compute(null);
+      const bpm = key === 'BPM' ? undefined : p.globalHeaders.find((x) => x.key === 'BPM');
       if (bpm) {
         const ln = doc.state.doc.line(bpm.line + 1);
-        changes = { from: ln.to, to: ln.to, insert: `${doc.state.lineBreak}OFFSET:${value}` };
-      } else changes = { from: 0, to: 0, insert: `OFFSET:${value}${doc.state.lineBreak}` };
+        changes = { from: ln.to, to: ln.to, insert: `${doc.state.lineBreak}${key}:${value}` };
+      } else changes = { from: 0, to: 0, insert: `${key}:${value}${doc.state.lineBreak}` };
     }
-    doc.dispatch({ changes, userEvent: 'input.offset' });
-    this.ws.toast(`OFFSET ${value}`);
+    doc.dispatch({ changes, userEvent });
+    return value;
+  }
+
+  /**
+   * 曲の音の立ち上がりと、いま表示中の分岐のノーツを比べて、OFFSET を推定する。
+   * 結果を見せて、よければ OFFSET: を書き換える。
+   */
+  async estimateOffset(): Promise<void> {
+    const doc = this.ws.active;
+    const t = this.ws.timing(doc);
+    if (!doc || !t) return;
+    const buf = doc.audioBuffer;
+    if (!buf) {
+      this.ws.toast('曲を読み込むと、OFFSET を推定できます（「音声」ボタン）', 'warn');
+      return;
+    }
+    this.ws.toast('曲の音を調べています…');
+    await new Promise((r) => setTimeout(r, 30));
+    const mask = t.hasBranches ? 1 << doc.branch : -1;
+    const noteSec: number[] = [];
+    for (const n of t.notes) if (n.branches & mask && isComboNote(n.kind)) noteSec.push((n.time - t.offsetMs) / 1000);
+    const est = estimateShift(onsetsOf(buf), noteSec);
+    if (!est) {
+      this.ws.toast('推定できませんでした（曲の中にあるノーツが8個以上必要です）', 'warn');
+      return;
+    }
+    const old = lastHeaderValue(doc.parsed, 'OFFSET')?.trim() || '0';
+    if (Math.abs(est.shiftMs) < 3) {
+      this.ws.toast(`OFFSET ${old} でほぼ合っています（ずれ ${est.shiftMs}ms）`);
+      return;
+    }
+    const next = shiftOffsetValue(old, -est.shiftMs / 1000);
+    const how = est.shiftMs > 0 ? `ノーツが曲より ${est.shiftMs}ms 早いようです` : `ノーツが曲より ${-est.shiftMs}ms 遅いようです`;
+    const sure = est.confidence === 'high' ? 'かなり自信あり' : est.confidence === 'mid' ? 'たぶん合っています' : '自信がありません。耳でも確かめてください';
+    const ok = this.ui
+      ? await this.ui.confirm(`${how}（${est.used}個のノーツで比べました・${sure}）。\nOFFSET を ${old} → ${next} にしますか？（Ctrl+Z で戻せます）`)
+      : false;
+    if (!ok) return;
+    this.writeHeader('OFFSET', () => next, 'input.offset');
+    this.ws.toast(`OFFSET ${next}`);
+  }
+
+  // ------------------------------------------------------------ タップ BPM
+
+  private tapper = new TapTempo();
+  /** タップの結果（App が表示する） */
+  readonly tapEvents = new Emitter<{ tap: { bpm: number | null; count: number } }>();
+  private lastTap: { bpm: number | null; count: number } = { bpm: null, count: 0 };
+
+  /** 曲に合わせて叩く。4回目くらいから BPM が出る */
+  tap(): void {
+    this.lastTap = this.tapper.tap(performance.now());
+    this.tapEvents.emit('tap', this.lastTap);
+  }
+
+  /** タップで測った BPM を BPM: に入れる（確かめてから） */
+  async applyTapBpm(): Promise<void> {
+    const { bpm, count } = this.lastTap;
+    if (!bpm || count < 4) {
+      this.ws.toast('曲に合わせて「タップ」か T キーを4回以上叩くと、BPM が出ます');
+      return;
+    }
+    if (!this.ws.active) return;
+    const v = roundBpm(bpm);
+    const old = lastHeaderValue(this.ws.active.parsed, 'BPM')?.trim();
+    const msg = `BPM: を ${old ?? '（なし）'} → ${v} にしますか？（${count}回のタップから。#BPMCHANGE はそのまま。Ctrl+Z で戻せます）`;
+    if (!(this.ui && (await this.ui.confirm(msg)))) return;
+    this.writeHeader('BPM', () => v, 'input.bpm');
+    this.ws.toast(`BPM ${v}`);
   }
 
   // ------------------------------------------------------------ 分岐・チェック

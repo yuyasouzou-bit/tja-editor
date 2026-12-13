@@ -11,6 +11,7 @@ import { Transaction } from '@codemirror/state';
 import { Emitter } from '../editor/emitter';
 import { actionOf } from '../app/keys';
 import { peaksOf, type Peaks } from '../audio/peaks';
+import { hasOnsets, onsetsOf } from '../audio/onsets';
 import type { Workspace } from '../editor/workspace';
 import { BRANCH_NAMES, type TimedChart, type TimedEvent, type TimedEventType, type TimedNote } from '../core/timing';
 import { BranchEditError, blockAtLine, branchBlocks, contentLine, makeBranchEdits, removeBranchEdits } from '../core/branches';
@@ -119,6 +120,8 @@ export class LanePanel {
   private readonly branchBar: HTMLElement;
   private readonly branchBtns: HTMLButtonElement[] = [];
   private readonly rowsBtn: HTMLButtonElement;
+  private readonly onsetBtn: HTMLButtonElement;
+  private onsetPending = false;
   private readonly unbranchBtn: HTMLButtonElement;
   /** 3段表示で使う、ほかの分岐のノーツ */
   private otherModels = new WeakMap<TimedChart, (LaneModel | undefined)[]>();
@@ -229,6 +232,10 @@ export class LanePanel {
       mk('細かく×2', '選んだ小節（なければカーソルの小節）の文字数を2倍にする（ノーツの時刻は変わりません）', () => this.resample(2)),
       mk('粗く÷2', '選んだ小節（なければカーソルの小節）の文字数を半分にする（1つおきの位置がすべて 0 のときだけ）', () => this.resample(0.5)),
     );
+    this.onsetBtn = mk('立ち上がり', '波形の上に、曲の音が鳴り始めた位置の印（オレンジの線）を出す。ノーツと曲のずれを見るのに使います', () =>
+      ws.updateSettings({ laneOnsets: !ws.settings.laneOnsets }),
+    );
+    mbar.append(this.onsetBtn);
     bar.append(mbar);
     this.info = document.createElement('span');
     this.info.className = 'lane-info';
@@ -576,6 +583,7 @@ export class LanePanel {
     });
     this.rowsBtn.hidden = !branched;
     this.rowsBtn.classList.toggle('on', this.ws.settings.laneBranchRows);
+    this.onsetBtn.classList.toggle('on', this.ws.settings.laneOnsets);
     this.unbranchBtn.hidden = !branched;
   }
 
@@ -974,6 +982,43 @@ export class LanePanel {
     }
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fillRect(LW, mid, this.w - LW, 1);
+    if (this.ws.settings.laneOnsets) this.drawOnsets(t, buf, r);
+  }
+
+  /** 曲の音の立ち上がりに印をつける（強いほど濃く） */
+  private drawOnsets(t: TimedChart, buf: AudioBuffer, r: Row) {
+    const ctx = this.ctx;
+    if (!hasOnsets(buf)) {
+      // 曲を調べるのに少しかかるので、いったん描き終えてから調べる
+      if (!this.onsetPending) {
+        this.onsetPending = true;
+        this.ws.toast('曲の音の立ち上がりを調べています…');
+        setTimeout(() => {
+          onsetsOf(buf);
+          this.onsetPending = false;
+          this.invalidate();
+        }, 30);
+      }
+      return;
+    }
+    const d = onsetsOf(buf);
+    const a0 = (this.time(LW) - t.offsetMs) / 1000;
+    const a1 = (this.time(this.w) - t.offsetMs) / 1000;
+    let lo = 0;
+    let hi = d.onsets.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (d.onsets[m] < a0) lo = m + 1;
+      else hi = m;
+    }
+    for (let i = lo; i < d.onsets.length && d.onsets[i] <= a1; i++) {
+      const sec = d.onsets[i];
+      const k = Math.round((sec - d.t0) / d.hopSec);
+      const strength = Math.min(1, Math.max(0.25, d.env[k] ?? 0.5));
+      const x = Math.round(this.x(sec * 1000 + t.offsetMs)) + 0.5;
+      ctx.fillStyle = `rgba(255,160,60,${(0.35 + 0.6 * strength).toFixed(2)})`;
+      ctx.fillRect(x - 0.5, r.y, 1, r.h);
+    }
   }
 
   private drawCursor(model: LaneModel, now: number, playing: boolean) {
