@@ -1,5 +1,5 @@
 /**
- * 試し打ちモード：区間を再生して、8キーで叩くと判定（良・可・不可）を出す。
+^ * 試し打ちモード：区間を再生して、ドン・カッのキーで叩くと判定（良・可・不可）を出す。
  *
  * - 区間は、レーンで選んだ範囲 → 区間ループ → 今の小節から最後まで、の順に決める。
  * - 区間の少し前（2秒）から再生し、区間が終わったら止めて結果を出す。区間ループ中はくり返すたびに結果を出す。
@@ -47,6 +47,8 @@ export class TrialMode {
   private timer: number | null = null;
   private ignoreSeek = false;
   private savedHitSounds = true;
+  private rangeToEnd = false;
+  private lastTime = 0;
   /** 範囲（レーンで選んだ範囲）を返す。main.ts がつなぐ */
   getSelection: () => { start: number; end: number } | null = () => null;
   /** 始めるときに呼ぶ（録音を止める・プレビューへフォーカス） */
@@ -56,8 +58,10 @@ export class TrialMode {
     const pb = ws.playback;
     pb.events.on('seek', (time) => {
       if (!this.active || this.ignoreSeek) return;
-      // 区間ループで頭に戻った・自分で動かした → そこまでの結果を出して、新しく数え直す
-      this.finishPass(false);
+      // 区間ループで頭に戻った → 1周ぶんの結果を出す。自分で動かした → 叩いた分だけ結果を出す。どちらも数え直す
+      const loop = pb.loop;
+      const wrapped = !!loop && Math.abs(time - loop.start) < 1 && this.lastTime > loop.end - 300;
+      this.finishPass(false, wrapped);
       this.rebuild(time);
     });
     pb.events.on('speed', () => {
@@ -69,7 +73,11 @@ export class TrialMode {
       else this.stopTimer();
     });
     ws.events.on('change', () => {
-      if (this.active) this.rebuild(pb.time);
+      if (!this.active) return;
+      // 「今の小節から最後まで」のときは、書き足した分も区間に入れる
+      const t = ws.timing();
+      if (this.rangeToEnd && this.range && t) this.range = { start: this.range.start, end: t.endTime + 1 };
+      this.rebuild(pb.time);
     });
     ws.events.on('course', () => {
       if (this.active) this.rebuild(pb.time);
@@ -91,6 +99,7 @@ export class TrialMode {
     if (!doc || !t) return;
     const pb = ws.playback;
     let range = this.getSelection() ?? pb.loop;
+    this.rangeToEnd = !range;
     if (!range) {
       const m = measureAtTime(t, pb.time, doc.branch);
       range = { start: m ? m.startTime : Math.min(0, t.offsetMs), end: t.endTime + 1 };
@@ -103,6 +112,7 @@ export class TrialMode {
     pb.hitSoundsEnabled = false;
     this.onStart();
     const from = range.start - LEAD_MS;
+    this.lastTime = from;
     this.rebuild(from);
     this.ignoreSeek = true;
     pb.seek(pb.loop ? Math.max(from, pb.loop.start) : from);
@@ -111,7 +121,7 @@ export class TrialMode {
     this.startTimer();
     this.events.emit('state', true);
     const z = this.zones!;
-    ws.toast(`試し打ち：8キーで叩いてください（判定の幅 良${z.good}・可${z.ok}・不可${z.bad}ms）。もう一度で終わり`);
+    ws.toast(`試し打ち：ドン・カッのキーで叩いてください（判定の幅 良${z.good}・可${z.ok}・不可${z.bad}ms）。もう一度で終わり`);
   }
 
   stop(): void {
@@ -156,6 +166,7 @@ export class TrialMode {
     const pb = this.ws.playback;
     if (!this.active || !this.judge || !this.range || !this.zones) return;
     const now = pb.time;
+    this.lastTime = now;
     const missed = this.judge.update(now);
     if (missed.length) this.flash = { kind: 'miss', delta: null, at: performance.now() };
     // 区間ループがないときは、区間の終わり（＋不可の幅）で止める
@@ -165,12 +176,15 @@ export class TrialMode {
   }
 
   /** 1回ぶんの結果を出す */
-  private finishPass(stopPlayback: boolean) {
+  private finishPass(stopPlayback: boolean, complete = stopPlayback) {
     const j = this.judge;
     if (!j || !this.range || !this.zones) return;
-    j.update(this.range.end + this.zones.bad + 1);
+    // 最後まで行った回は、叩かなかったノーツを見逃しにする。途中で動かした回は、そこまでで数える
+    if (complete) j.update(this.range.end + this.zones.bad + 1);
     const c = j.counts();
-    if (c.total > 0 && (c.judged > 0 || stopPlayback)) {
+    const hits = c.perfect + c.good + c.poor + c.roll;
+    this.flash = null;
+    if (c.total > 0 && (complete || hits > 0)) {
       this.result = c;
       const bad = c.poor + c.miss;
       const drift = c.meanDelta === null ? '' : c.meanDelta > 0 ? `・平均 ${c.meanDelta}ms 遅い` : c.meanDelta < 0 ? `・平均 ${-c.meanDelta}ms 早い` : '・平均ぴったり';
@@ -188,7 +202,7 @@ export class TrialMode {
     }
   }
 
-  /** 8キーで叩いた。試し打ち中で再生中なら true（ほかの処理をしない） */
+  /** ドン・カッのキーで叩いた。試し打ち中で再生中なら true（ほかの処理をしない） */
   hit(pad: Pad): boolean {
     const pb = this.ws.playback;
     if (!this.active || !pb.isPlaying) return false;
