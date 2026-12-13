@@ -752,3 +752,101 @@ dialog.settings table.keymap button.capturing {
 dialog.settings .buttons.left {
   justify-content: flex-start;
 }
+
+/* ---------------------------------------------------------------- チェック */
+.check-panel {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+}
+.check-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+}
+.check-bar select {
+  font-size: 12px;
+}
+.check-opt {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--fg2);
+}
+.check-summary {
+  margin-left: auto;
+  color: var(--fg2);
+  font-variant-numeric: tabular-nums;
+}
+.check-list {
+  flex: 1;
+  overflow: auto;
+}
+.check-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.check-row:hover {
+  background: var(--bg3);
+}
+.check-row:disabled {
+  cursor: default;
+}
+.check-badge {
+  flex: none;
+  min-width: 3.2em;
+  padding: 0 4px;
+  border-radius: 3px;
+  text-align: center;
+  font-size: 11px;
+  color: #111;
+}
+.check-row.error .check-badge {
+  background: var(--err);
+}
+.check-row.warning .check-badge {
+  background: var(--warn);
+}
+.check-row.info .check-badge {
+  background: var(--bg3);
+  color: var(--fg2);
+}
+.check-where {
+  flex: none;
+  min-width: 4.5em;
+  color: var(--fg2);
+  font-variant-numeric: tabular-nums;
+}
+.check-msg {
+  flex: 1;
+}
+.check-note {
+  padding: 12px;
+  color: var(--fg2);
+}
+.lane-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+.lane-branch .branch-btn.on {
+  background: #f6c018;
+  border-color: #f6c018;
+  color: #000;
+}

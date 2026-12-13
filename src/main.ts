@@ -10,6 +10,7 @@ import { TextPanel } from './text/textPanel';
 import { PreviewPanel } from './preview/previewPanel';
 import { LanePanel } from './lanes/lanePanel';
 import { DensityPanel } from './stats/densityPanel';
+import { CheckPanel } from './check/checkPanel';
 import { Layout } from './ui/layout';
 import { AppController } from './app/controller';
 import { installShortcuts } from './app/shortcuts';
@@ -25,9 +26,11 @@ const text = new TextPanel(ws, {
 preview = new PreviewPanel(ws);
 const lanes = new LanePanel(ws);
 const density = new DensityPanel(ws);
+const check = new CheckPanel(ws, { jump: (it) => controller.jumpTo(it) });
 
 const controller: AppController = new AppController(ws, text, preview);
 controller.lanes = lanes;
+check.refresh();
 
 mount(App, {
   target: document.getElementById('app')!,
@@ -39,6 +42,7 @@ mount(App, {
         { id: 'preview', title: 'プレビュー', element: preview.element },
         { id: 'lanes', title: 'レーン', element: lanes.element },
         { id: 'density', title: '密度', element: density.element },
+        { id: 'check', title: 'チェック', element: check.element },
       ]);
     },
   },

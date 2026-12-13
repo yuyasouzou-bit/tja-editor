@@ -23,6 +23,7 @@ export const SHORTCUTS: ShortcutDef[] = [
   { keys: 'L', label: '区間ループ（レーンで選んだ範囲、なければ今の小節）。もう一度で解除', where: '全体' },
   { keys: 'M', label: 'メトロノームの入／切', where: '全体' },
   { keys: 'O / P', label: 'OFFSET を −0.01／＋0.01 秒（Shift で 0.1 秒）。OFFSET: の行だけ書き換えます', where: '全体' },
+  { keys: 'Alt+1 / 2 / 3', label: '分岐を 普通／玄人／達人 に切り替える（レーン・テキスト・プレビュー・密度がそろって切り替わる）', where: '全体' },
   { keys: 'Ctrl+R', label: 'リアルタイム打ち込み（録音）の開始／終わり。再生中に 8キーで叩くとノーツが入る', where: '全体' },
   { keys: 'D F J K', label: 'カーソルの位置にドンを置く（Shift で大ドン）。キーは「設定」で変えられます', where: 'レーン' },
   { keys: 'E R U I', label: 'カーソルの位置にカッを置く（Shift で大カッ）', where: 'レーン' },
@@ -106,6 +107,12 @@ export function installShortcuts(c: AppController): void {
       if (k === 'F1') {
         e.preventDefault();
         c.ui?.showHelp();
+        return;
+      }
+      // Alt+1〜3: 分岐（普通・玄人・達人）の切り替え。テキスト欄でも効く
+      if (e.altKey && !mod && /^(Digit|Numpad)[123]$/.test(e.code) && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        c.setBranch(Number(e.code.slice(-1)) - 1);
         return;
       }
       if (inTextInput(e.target)) return;

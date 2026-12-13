@@ -13,6 +13,8 @@ import { formatTime, measureAtTime } from '../editor/query';
 import { editHeaderValue, shiftOffsetValue } from '../core/edit';
 import type { HeaderItem } from '../core/parser';
 import type { LanePanel } from '../lanes/lanePanel';
+import type { CheckItem } from '../check/chartCheck';
+import { BRANCH_NAMES } from '../core/timing';
 import {
   canOpenFolder,
   collectFiles,
@@ -323,6 +325,34 @@ export class AppController {
     }
     doc.dispatch({ changes, userEvent: 'input.offset' });
     this.ws.toast(`OFFSET ${value}`);
+  }
+
+  // ------------------------------------------------------------ 分岐・チェック
+
+  /** 表示（編集）する分岐を変える。0=普通 1=玄人 2=達人 */
+  setBranch(b: number): void {
+    const doc = this.ws.active;
+    const t = this.ws.timing(doc);
+    if (!doc || !t) return;
+    if (!t.hasBranches) {
+      this.ws.toast('このコースには分岐（#BRANCHSTART）がありません');
+      return;
+    }
+    if (doc.branch === b) return;
+    doc.setBranch(b);
+    this.ws.toast(`分岐: ${BRANCH_NAMES[b]}`);
+  }
+
+  /** チェックの結果の行へ移る（コース・分岐も切り替える） */
+  jumpTo(it: CheckItem): void {
+    const doc = this.ws.active;
+    if (!doc || it.line < 0 || it.line >= doc.state.doc.lines) return;
+    if (it.section >= 0 && (it.section !== doc.sectionIndex || it.chart !== doc.chartIndex)) doc.setCourse(it.section, it.chart);
+    if (it.branch >= 0 && it.branch !== doc.branch) doc.setBranch(it.branch);
+    const ln = doc.state.doc.line(it.line + 1);
+    doc.dispatch({ selection: { anchor: ln.from }, scrollIntoView: true });
+    this.ws.seekToCursor(doc);
+    this.text.focus();
   }
 
   toggleMetronome(): void {

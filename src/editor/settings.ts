@@ -34,6 +34,8 @@ export interface Settings {
   laneZoom: number;
   /** レーンでノーツを置いたら、カーソルを1グリッド進める */
   laneAdvance: boolean;
+  /** 分岐のある譜面では、レーンのノーツを 普通・玄人・達人 の3段で見せる */
+  laneBranchRows: boolean;
   /** 自分で選んだドン・カッの音のファイル名（音そのものはブラウザ内に保存） */
   hitSoundDon: string | null;
   hitSoundKa: string | null;
@@ -64,6 +66,7 @@ const DEFAULTS: Settings = {
   laneGrid: 16,
   laneZoom: 240,
   laneAdvance: true,
+  laneBranchRows: true,
   hitSoundDon: null,
   hitSoundKa: null,
   keymap: {},

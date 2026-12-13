@@ -12,7 +12,8 @@ import { Emitter } from '../editor/emitter';
 import { actionOf } from '../app/keys';
 import { peaksOf, type Peaks } from '../audio/peaks';
 import type { Workspace } from '../editor/workspace';
-import type { TimedChart, TimedEvent, TimedEventType, TimedNote } from '../core/timing';
+import { BRANCH_NAMES, type TimedChart, type TimedEvent, type TimedEventType, type TimedNote } from '../core/timing';
+import { BranchEditError, blockAtLine, branchBlocks, makeBranchEdits, removeBranchEdits } from '../core/branches';
 import { EditError, deleteCommandLine, editCommandArg, toOffsets } from '../core/edit';
 import { fracAdd, fracCmp, fracSub, ZERO, type Frac } from '../core/frac';
 import { NoteKind } from '../core/notes';
@@ -35,12 +36,14 @@ const TOOLS: { id: Tool; label: string; title: string }[] = [
   { id: 'erase', label: '消しゴム', title: 'ノーツを消す（ドラッグでまとめて）' },
 ];
 
-type LaneId = 'ruler' | 'bpm' | 'measure' | 'scroll' | 'gimmick' | 'gogo' | 'barline' | 'notes' | 'lyric' | 'wave';
+type LaneId = 'ruler' | 'bpm' | 'measure' | 'scroll' | 'gimmick' | 'gogo' | 'barline' | 'notes' | 'branchview' | 'lyric' | 'wave';
 interface Row {
   id: LaneId;
   label: string;
   y: number;
   h: number;
+  /** 分岐の3段表示のとき、その段の分岐（0=普通 1=玄人 2=達人） */
+  branch?: number;
 }
 
 const LANE_OF: Partial<Record<TimedEventType, LaneId>> = {
@@ -79,6 +82,9 @@ const COL = {
   sel: 'rgba(79,214,255,0.16)',
   gogo: 'rgba(242,120,46,0.55)',
   barOff: 'rgba(255,255,255,0.10)',
+  branchBg: '#1d1e25',
+  branchBand: 'rgba(246,192,24,0.06)',
+  branchLine: 'rgba(246,192,24,0.8)',
 };
 
 interface Clip {
@@ -106,6 +112,14 @@ export class LanePanel {
   private h = 0;
   private dpr = 1;
   private rows: Row[] = [];
+  /** レーンの並びを決めたときの状態（変わったら並べ直す） */
+  private layoutKey = '';
+  private readonly branchBar: HTMLElement;
+  private readonly branchBtns: HTMLButtonElement[] = [];
+  private readonly rowsBtn: HTMLButtonElement;
+  private readonly unbranchBtn: HTMLButtonElement;
+  /** 3段表示で使う、ほかの分岐のノーツ */
+  private otherModels = new WeakMap<TimedChart, (LaneModel | undefined)[]>();
   private queued = false;
   private looping = false;
 
@@ -171,6 +185,33 @@ export class LanePanel {
     });
     gl.append(this.gridSel);
     bar.append(gl);
+
+    // 分岐（普通・玄人・達人）
+    this.branchBar = document.createElement('span');
+    this.branchBar.className = 'lane-branch';
+    const mk = (label: string, title: string, fn: () => void) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener('click', () => {
+        fn();
+        this.element.focus();
+      });
+      return b;
+    };
+    BRANCH_NAMES.forEach((name, i) => {
+      const b = mk(name, `${name}の譜面を編集する（Alt+${i + 1}）`, () => this.ws.active?.setBranch(i));
+      b.classList.add('branch-btn');
+      this.branchBtns.push(b);
+      this.branchBar.append(b);
+    });
+    this.rowsBtn = mk('3段', '普通・玄人・達人のノーツを3段に並べて見せる（ほかの段をクリックするとその分岐に切り替わる）', () =>
+      ws.updateSettings({ laneBranchRows: !ws.settings.laneBranchRows }),
+    );
+    this.unbranchBtn = mk('分岐をやめる', 'カーソルのある分岐をやめて、いま表示中の分岐の譜面だけを残す（Ctrl+Z で戻せます）', () => this.removeBranch());
+    const makeBtn = mk('分岐を作る', '選んだ範囲（なければカーソルの小節）を分岐にする。普通・玄人・達人に同じ譜面が写されます', () => this.makeBranch());
+    this.branchBar.append(this.rowsBtn, makeBtn, this.unbranchBtn);
+    bar.append(this.branchBar);
     this.info = document.createElement('span');
     this.info.className = 'lane-info';
     bar.append(this.info);
@@ -361,8 +402,23 @@ export class LanePanel {
     this.canvas.height = Math.floor(this.h * this.dpr);
     this.canvas.style.width = `${this.w}px`;
     this.canvas.style.height = `${this.h}px`;
-    this.layoutRows();
+    this.layoutKey = '';
     this.draw();
+  }
+
+  /** 分岐を3段で見せるか（見せるなら表示中の分岐） */
+  private branchRowsOn(): boolean {
+    const t = this.ws.timing(this.ws.active);
+    return !!t?.hasBranches && this.ws.settings.laneBranchRows;
+  }
+
+  private ensureLayout() {
+    const doc = this.ws.active;
+    const t = this.ws.timing(doc);
+    const key = `${this.h}/${this.branchRowsOn()}/${t?.hasBranches ? doc!.branch : -1}`;
+    if (key === this.layoutKey) return;
+    this.layoutKey = key;
+    this.layoutRows();
   }
 
   private layoutRows() {
@@ -381,12 +437,30 @@ export class LanePanel {
     ];
     const fixed = defs.reduce((a, d) => a + d[2], 0);
     const notesH = Math.max(48, this.h - fixed);
+    const doc = this.ws.active;
+    const branched = !!this.ws.timing(doc)?.hasBranches;
+    const active = doc?.branch ?? 0;
     let y = 0;
-    this.rows = defs.map(([id, label, h]) => {
-      const r = { id, label, y, h: id === 'notes' ? notesH : h };
+    this.rows = [];
+    for (const [id, label, h] of defs) {
+      if (id === 'notes' && branched && this.branchRowsOn()) {
+        // 普通・玄人・達人を上から順に。編集する分岐の段を広く、ほかは細く
+        const other = Math.max(22, Math.floor(notesH * 0.2));
+        const main = Math.max(40, notesH - other * 2);
+        for (let b = 0; b < 3; b++) {
+          const on = b === active;
+          const r: Row = on
+            ? { id: 'notes', label: `▶ ${BRANCH_NAMES[b]}`, y, h: main, branch: b }
+            : { id: 'branchview', label: BRANCH_NAMES[b], y, h: other, branch: b };
+          this.rows.push(r);
+          y += r.h;
+        }
+        continue;
+      }
+      const r: Row = { id, label: id === 'notes' && branched ? `ノーツ ${BRANCH_NAMES[active]}` : label, y, h: id === 'notes' ? notesH : h };
+      this.rows.push(r);
       y += r.h;
-      return r;
-    });
+    }
   }
 
   invalidate(): void {
@@ -413,7 +487,9 @@ export class LanePanel {
   }
 
   private draw() {
-    if (this.w <= 1 || this.rows.length === 0) return;
+    if (this.w <= 1) return;
+    this.ensureLayout();
+    if (this.rows.length === 0) return;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = COL.bg;
@@ -426,7 +502,7 @@ export class LanePanel {
 
     // レーンの背景
     this.rows.forEach((r, i) => {
-      ctx.fillStyle = r.id === 'notes' ? COL.notesBg : i % 2 ? COL.laneB : COL.laneA;
+      ctx.fillStyle = r.id === 'notes' ? COL.notesBg : r.id === 'branchview' ? COL.branchBg : i % 2 ? COL.laneB : COL.laneA;
       ctx.fillRect(LW, r.y, this.w - LW, r.h);
     });
 
@@ -437,9 +513,11 @@ export class LanePanel {
       ctx.rect(LW, 0, this.w - LW, this.h);
       ctx.clip();
       this.drawGrid(model);
+      this.drawBranchRegions(t);
       this.drawRange(model);
       this.drawEvents(t, model);
       this.drawNotes(model);
+      this.drawOtherBranches(t);
       this.drawWave(t);
       this.drawLoop();
       this.drawCursor(model, now, playing);
@@ -448,6 +526,7 @@ export class LanePanel {
     } else {
       this.info.textContent = '';
     }
+    this.updateBranchBar(cur?.t ?? null);
 
     // 左の見出し
     ctx.fillStyle = COL.head;
@@ -457,6 +536,7 @@ export class LanePanel {
     ctx.textAlign = 'left';
     for (const r of this.rows) {
       ctx.fillStyle = r.id === 'notes' ? COL.text : COL.text2;
+      if (r.id === 'notes' && r.branch !== undefined) ctx.fillStyle = COL.playhead;
       ctx.fillText(r.label, 6, r.y + r.h / 2);
       ctx.fillStyle = 'rgba(255,255,255,0.06)';
       ctx.fillRect(0, r.y + r.h - 1, this.w, 1);
@@ -465,6 +545,86 @@ export class LanePanel {
       ctx.fillStyle = COL.text2;
       ctx.textAlign = 'center';
       ctx.fillText('tja を開くと、ここでノーツや命令を直接編集できます', (this.w + LW) / 2, this.h / 2);
+    }
+  }
+
+  private updateBranchBar(t: TimedChart | null) {
+    const branched = !!t?.hasBranches;
+    const b = this.ws.active?.branch ?? 0;
+    this.branchBar.hidden = !t;
+    this.branchBtns.forEach((btn, i) => {
+      btn.hidden = !branched;
+      btn.classList.toggle('on', branched && i === b);
+    });
+    this.rowsBtn.hidden = !branched;
+    this.rowsBtn.classList.toggle('on', this.ws.settings.laneBranchRows);
+    this.unbranchBtn.hidden = !branched;
+  }
+
+  /** 分岐している区間（#BRANCHSTART から次の #BRANCHSTART / #BRANCHEND / 終わりまで）に色をつける */
+  private drawBranchRegions(t: TimedChart) {
+    if (!t.hasBranches) return;
+    const ctx = this.ctx;
+    const rows = this.rows.filter((r) => r.id === 'notes' || r.id === 'branchview');
+    if (!rows.length) return;
+    const top = rows[0].y;
+    const bottom = rows[rows.length - 1].y + rows[rows.length - 1].h;
+    let start: number | null = null;
+    const band = (a: number, b: number) => {
+      const x0 = this.x(a);
+      const x1 = this.x(b);
+      if (x1 < LW || x0 > this.w) return;
+      ctx.fillStyle = COL.branchBand;
+      ctx.fillRect(x0, top, Math.max(1, x1 - x0), bottom - top);
+      ctx.fillStyle = COL.branchLine;
+      ctx.fillRect(Math.round(x0), top, 2, bottom - top);
+    };
+    for (const e of t.events) {
+      if (e.type === 'branchstart') {
+        if (start !== null) band(start, e.time);
+        start = e.time;
+      } else if (e.type === 'branchend' && start !== null) {
+        band(start, e.time);
+        start = null;
+      }
+    }
+    if (start !== null) band(start, t.endTime);
+  }
+
+  /** 3段表示のとき、編集していない分岐のノーツを細い段に描く（見るだけ） */
+  private drawOtherBranches(t: TimedChart) {
+    const ctx = this.ctx;
+    let models = this.otherModels.get(t);
+    if (!models) {
+      models = [];
+      this.otherModels.set(t, models);
+    }
+    for (const r of this.rows) {
+      if (r.id !== 'branchview' || r.branch === undefined) continue;
+      const model = (models[r.branch] ??= laneModel(t, r.branch));
+      const cy = r.y + r.h / 2;
+      const rs = Math.max(3, Math.min(8, r.h * 0.26, (this.zoom / 1000) * 40));
+      const rb = rs * 1.35;
+      const t0 = this.time(LW - rb * 2);
+      const t1 = this.time(this.w + rb * 2);
+      const tn = model.t.notes;
+      for (const n of model.notes) {
+        if (n.endIdx < 0) continue;
+        const end = tn[n.endIdx];
+        if (end.time < t0 || n.time > t1) continue;
+        const x0 = this.x(n.time);
+        const x1 = this.x(end.time);
+        const rr = n.kind === NoteKind.RollBig ? rb : rs;
+        ctx.fillStyle = n.kind === NoteKind.Balloon || n.kind === NoteKind.Kusudama ? 'rgba(245,127,23,0.35)' : 'rgba(246,192,24,0.4)';
+        ctx.fillRect(x0, cy - rr * 0.75, Math.max(0, x1 - x0), rr * 1.5);
+      }
+      const [a, b] = model.noteRange(t0, t1);
+      const step = b - a > 3000 ? Math.ceil((b - a) / 3000) : 1;
+      for (let i = b - 1; i >= a; i -= step) {
+        const n = model.notes[i];
+        if (n.kind === NoteKind.Blank || n.kind === NoteKind.RollEnd) continue;
+        this.drawNote(n, this.x(n.time), cy, rs, rb, false, 0.75);
+      }
     }
   }
 
@@ -935,6 +1095,18 @@ export class LanePanel {
     if (this.ws.playback.isPlaying && row.id !== 'ruler' && row.id !== 'wave') this.ws.playback.pause();
     this.canvas.setPointerCapture(e.pointerId);
 
+    if (row.id === 'branchview' && row.branch !== undefined) {
+      // ほかの分岐の段をクリック → その分岐に切り替えて、カーソルをそこへ
+      const doc = this.ws.active!;
+      doc.setBranch(row.branch);
+      const p = laneModel(cur.t, row.branch).snap(time, this.grid);
+      if (p) {
+        this.cursor = p;
+        this.ws.seek(time);
+      }
+      return;
+    }
+
     if (row.id === 'ruler' || row.id === 'wave') {
       this.cursor = null;
       this.drag = { k: 'scrub' };
@@ -1143,7 +1315,7 @@ export class LanePanel {
       }
       return;
     }
-    if (row.id === 'ruler' || row.id === 'wave') return;
+    if (row.id === 'ruler' || row.id === 'wave' || row.id === 'branchview') return;
     const ev = this.eventAt(model, row.id, x);
     if (ev) {
       this.editEvent(model, ev, x, row.y);
@@ -1660,6 +1832,71 @@ export class LanePanel {
   }
 
   /** 小さな入力欄を出す（Enter で決定、Esc でやめる） */
+  /** 表示中の譜面ブロック（tja の文字の上での）とカーソルの小節 */
+  private chartBlock() {
+    const doc = this.ws.active;
+    return doc?.parsed.sections[doc.sectionIndex]?.charts[doc.chartIndex] ?? null;
+  }
+
+  /** 選んだ範囲（なければカーソルの小節）を分岐にする */
+  private async makeBranch() {
+    const cur = this.current();
+    const chart = this.chartBlock();
+    const doc = this.ws.active;
+    if (!cur || !chart || !doc) return;
+    const { model } = cur;
+    let a: number;
+    let b: number;
+    if (this.range && model.cmp(this.range.a, this.range.b) < 0) {
+      a = this.range.a.tm;
+      b = this.range.b.tm;
+      // 範囲の終わりが小節の頭ちょうどなら、その小節は入れない
+      if (b > a && this.range.b.pos.n === 0) {
+        const bi = model.byTm.get(b)?.order ?? 0;
+        b = model.measures[bi - 1]?.tm ?? b;
+      }
+    } else {
+      const p = this.cursorPos(model);
+      if (!p) return;
+      a = b = p.tm;
+    }
+    const v = await this.ask('分岐の条件（種類,玄人,達人）', 'p,80,90', LW + 8, 0);
+    if (v === null) return;
+    try {
+      const edits = makeBranchEdits(doc.lines, chart, a, b, v);
+      if (this.commit(model, { lineEdits: edits })) {
+        const ma = model.byTm.get(a);
+        const mb = model.byTm.get(b);
+        this.clearSelection();
+        this.ws.toast(`小節 ${ma?.no ?? '?'}〜${mb?.no ?? '?'} を分岐にしました。普通・玄人・達人に同じ譜面を写したので、それぞれ書き換えてください`);
+      }
+    } catch (err) {
+      if (err instanceof BranchEditError) this.ws.toast(err.message, 'warn');
+      else throw err;
+    }
+  }
+
+  /** カーソルのある分岐をやめて、表示中の分岐の譜面だけを残す */
+  private removeBranch() {
+    const cur = this.current();
+    const chart = this.chartBlock();
+    const doc = this.ws.active;
+    if (!cur || !chart || !doc) return;
+    const p = this.cursorPos(cur.model);
+    const m = p ? chart.measures[p.tm] : undefined;
+    const block = m ? blockAtLine(branchBlocks(chart), m.firstLine) : null;
+    if (!block) {
+      this.ws.toast('カーソルのある小節は分岐の中にありません', 'warn');
+      return;
+    }
+    const keep = doc.branch;
+    if (this.commit(cur.model, { lineEdits: removeBranchEdits(doc.lines, block, keep) })) {
+      this.clearSelection();
+      this.cursor = null;
+      this.ws.toast(`分岐をやめて、${BRANCH_NAMES[keep]}の譜面だけを残しました（Ctrl+Z で戻せます）`);
+    }
+  }
+
   private ask(label: string, initial: string, x: number, y: number): Promise<string | null> {
     this.closePopover();
     return new Promise((resolve) => {
