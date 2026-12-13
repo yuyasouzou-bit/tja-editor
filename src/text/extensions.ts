@@ -351,7 +351,8 @@ export function createTextExtensions(o: TextExtensionsOptions): Extension {
     lineNumbers(),
     highlightActiveLineGutter(),
     highlightSpecialChars(),
-    history({ minDepth: 100000, newGroupDelay: 500 }),
+    // リアルタイム打ち込み（input.type.record）は、1回の録音ぶんを1つの Undo にまとめる
+    history({ minDepth: 100000, newGroupDelay: 500, joinToEvent: (tr, adjacent) => adjacent || tr.isUserEvent('input.type.record') }),
     drawSelection(),
     dropCursor(),
     EditorState.allowMultipleSelections.of(true),

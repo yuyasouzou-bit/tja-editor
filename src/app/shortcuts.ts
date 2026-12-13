@@ -4,6 +4,7 @@
  * キーの変更は 1-C で設定画面から行えるようにする。
  */
 import type { AppController } from './controller';
+import { actionOf } from './keys';
 
 export interface ShortcutDef {
   keys: string;
@@ -19,7 +20,11 @@ export const SHORTCUTS: ShortcutDef[] = [
   { keys: '← / →', label: '1小節もどる／進む', where: 'プレビュー' },
   { keys: 'Home / End', label: '曲の最初／最後へ', where: 'プレビュー・レーン' },
   { keys: 'マウスホイール', label: '1拍ずつ移動（Shift で1小節ぶん）', where: 'プレビュー' },
-  { keys: 'D F J K', label: 'カーソルの位置にドンを置く（Shift で大ドン）', where: 'レーン' },
+  { keys: 'L', label: '区間ループ（レーンで選んだ範囲、なければ今の小節）。もう一度で解除', where: '全体' },
+  { keys: 'M', label: 'メトロノームの入／切', where: '全体' },
+  { keys: 'O / P', label: 'OFFSET を −0.01／＋0.01 秒（Shift で 0.1 秒）。OFFSET: の行だけ書き換えます', where: '全体' },
+  { keys: 'Ctrl+R', label: 'リアルタイム打ち込み（録音）の開始／終わり。再生中に 8キーで叩くとノーツが入る', where: '全体' },
+  { keys: 'D F J K', label: 'カーソルの位置にドンを置く（Shift で大ドン）。キーは「設定」で変えられます', where: 'レーン' },
   { keys: 'E R U I', label: 'カーソルの位置にカッを置く（Shift で大カッ）', where: 'レーン' },
   { keys: '1〜9', label: 'その記号を置く（5 6 7 9 は範囲または1拍の長さの連打・風船）。0 で消す', where: 'レーン' },
   { keys: '← / →', label: 'グリッド1つぶん動く（Ctrl で1小節。Shift で範囲を選ぶ）', where: 'レーン' },
@@ -93,6 +98,11 @@ export function installShortcuts(c: AppController): void {
           return;
         }
       }
+      if (actionOf(e, c.ws.settings.keymap, ['record'])) {
+        e.preventDefault();
+        c.toggleRecord();
+        return;
+      }
       if (k === 'F1') {
         e.preventDefault();
         c.ui?.showHelp();
@@ -111,21 +121,52 @@ export function installShortcuts(c: AppController): void {
         }
         return;
       }
+      const map = c.ws.settings.keymap;
+      const action = actionOf(e, map);
+      // 録音中で再生中なら、8キーでノーツを打ち込む
+      if ((action === 'don' || action === 'ka') && c.lanes?.recording && c.ws.playback.isPlaying) {
+        e.preventDefault();
+        if (!e.repeat) c.lanes.recordHit(action, e.code, e.shiftKey);
+        return;
+      }
       if (e.ctrlKey || e.metaKey) return;
       const speedMode = e.shiftKey ? 'rough' : e.altKey ? 'precise' : 'normal';
-      switch (e.code) {
-        case 'Space':
+      switch (action) {
+        case 'play':
           e.preventDefault();
           c.togglePlay();
           return;
-        case 'KeyZ':
+        case 'speedDown':
           e.preventDefault();
           c.stepSpeed(-1, speedMode);
           return;
-        case 'KeyC':
+        case 'speedUp':
           e.preventDefault();
           c.stepSpeed(1, speedMode);
           return;
+        case 'scrollDown':
+          e.preventDefault();
+          c.stepScrollRate(-1);
+          return;
+        case 'scrollUp':
+          e.preventDefault();
+          c.stepScrollRate(1);
+          return;
+        case 'loop':
+          e.preventDefault();
+          c.toggleLoop();
+          return;
+        case 'metronome':
+          e.preventDefault();
+          c.toggleMetronome();
+          return;
+        case 'offsetDown':
+        case 'offsetUp':
+          e.preventDefault();
+          c.stepOffset(action === 'offsetUp' ? 1 : -1, e.shiftKey ? 0.1 : 0.01);
+          return;
+      }
+      switch (e.code) {
         case 'ArrowLeft':
           e.preventDefault();
           c.stepMeasure(-1);
@@ -142,17 +183,6 @@ export function installShortcuts(c: AppController): void {
           e.preventDefault();
           c.goEnd();
           return;
-      }
-      // [ ] は日本語キーボードと英語キーボードで位置が違うので、文字で判定する
-      if (k === '[' || k === '「') {
-        e.preventDefault();
-        c.stepScrollRate(-1);
-        return;
-      }
-      if (k === ']' || k === '」') {
-        e.preventDefault();
-        c.stepScrollRate(1);
-        return;
       }
       if (k === '?') {
         e.preventDefault();

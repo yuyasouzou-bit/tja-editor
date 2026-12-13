@@ -273,6 +273,22 @@ export class LaneModel {
     return lo;
   }
 
+  private _beats: { time: number; strong: boolean }[] | null = null;
+
+  /** メトロノームの拍（拍子の分母の音符ごと。小節の頭は strong） */
+  get beats(): { time: number; strong: boolean }[] {
+    if (this._beats) return this._beats;
+    const out: { time: number; strong: boolean }[] = [];
+    for (const m of this.measures) {
+      const den = Number.isInteger(m.sigDen) && m.sigDen > 0 ? m.sigDen : 4;
+      const step = this.gridStep(m, den);
+      const count = this.gridCount(m, den);
+      for (let k = 0; k < count; k++) out.push({ time: this.timeAt({ tm: m.tm, pos: frac(k * step.n, step.d) }), strong: k === 0 });
+    }
+    out.sort((a, b) => a.time - b.time);
+    return (this._beats = out);
+  }
+
   /** 位置にあるノーツ（notes の番号、なければ -1） */
   noteAt(p: Pos): number {
     return this.byKey.get(posKey(p)) ?? -1;

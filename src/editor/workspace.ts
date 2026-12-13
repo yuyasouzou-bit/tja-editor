@@ -11,6 +11,7 @@ import { SourceFile } from '../core/sourcefile';
 import { DIFFICULTY_LABELS_JA } from '../core/parser';
 import { BRANCH_NAMES, type TimedChart } from '../core/timing';
 import { timeAtPosition } from './query';
+import { laneModel } from '../lanes/model';
 
 export interface Toast {
   text: string;
@@ -37,6 +38,8 @@ export class Workspace {
   /** CodeMirror の基本の拡張（テキスト欄のモジュールが設定する） */
   extensions: Extension = [];
   private unsub = new Map<EditorDocument, (() => void)[]>();
+  /** 最後に再生に渡した OFFSET */
+  private lastOffset: number | undefined;
 
   constructor() {
     this.playback = new Playback(() => this.playbackSource());
@@ -59,6 +62,11 @@ export class Workspace {
     this.docs.push(doc);
     this.unsub.set(doc, [
       doc.events.on('change', (trs) => {
+        // OFFSET が変わったら、再生中の曲の位置を合わせ直す
+        if (doc === this.active && this.playback.isPlaying) {
+          const off = this.timing(doc)?.offsetMs;
+          if (off !== this.lastOffset) this.playback.resync();
+        }
         this.events.emit('change', { doc, trs });
       }),
       doc.events.on('selection', () => this.events.emit('selection', doc)),
@@ -138,6 +146,17 @@ export class Workspace {
     const doc = this.active;
     const t = this.timing(doc);
     if (!doc || !t) return null;
-    return { notes: t.notes, branchMask: 1 << doc.branch, offsetMs: t.offsetMs, music: doc.audioBuffer, endTime: t.endTime };
+    this.lastOffset = t.offsetMs;
+    const playback = this.playback;
+    return {
+      notes: t.notes,
+      branchMask: 1 << doc.branch,
+      offsetMs: t.offsetMs,
+      music: doc.audioBuffer,
+      endTime: t.endTime,
+      get beats() {
+        return playback.metronome ? laneModel(t, doc.branch).beats : undefined;
+      },
+    };
   }
 }

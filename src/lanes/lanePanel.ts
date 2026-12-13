@@ -7,6 +7,10 @@
  * - 編集の位置（カーソル）は再生位置と共有する。
  */
 import { isolateHistory } from '@codemirror/commands';
+import { Transaction } from '@codemirror/state';
+import { Emitter } from '../editor/emitter';
+import { actionOf } from '../app/keys';
+import { peaksOf, type Peaks } from '../audio/peaks';
 import type { Workspace } from '../editor/workspace';
 import type { TimedChart, TimedEvent, TimedEventType, TimedNote } from '../core/timing';
 import { EditError, deleteCommandLine, editCommandArg, toOffsets } from '../core/edit';
@@ -31,7 +35,7 @@ const TOOLS: { id: Tool; label: string; title: string }[] = [
   { id: 'erase', label: '消しゴム', title: 'ノーツを消す（ドラッグでまとめて）' },
 ];
 
-type LaneId = 'ruler' | 'bpm' | 'measure' | 'scroll' | 'gimmick' | 'gogo' | 'barline' | 'notes' | 'lyric';
+type LaneId = 'ruler' | 'bpm' | 'measure' | 'scroll' | 'gimmick' | 'gogo' | 'barline' | 'notes' | 'lyric' | 'wave';
 interface Row {
   id: LaneId;
   label: string;
@@ -120,6 +124,14 @@ export class LanePanel {
   private hoverX = -1;
   private popover: HTMLElement | null = null;
 
+  /** リアルタイム打ち込み（録音）中か */
+  recording = false;
+  readonly events = new Emitter<{ recording: boolean }>();
+  private recGroupTime = 0;
+  private recNewGroup = true;
+  private recCommitting = false;
+  private recLast: { act: 'don' | 'ka'; code: string; time: number; p: Pos } | null = null;
+
   constructor(private readonly ws: Workspace) {
     this.element = document.createElement('div');
     this.element.className = 'lane-panel';
@@ -183,6 +195,7 @@ export class LanePanel {
       if (doc !== ws.active) return;
       // テキスト欄で書き換えたときは、命令の選択（行番号）がずれるので外す
       if (!trs.some((t) => t.isUserEvent('input.lane'))) this.selEvent = null;
+      if (!this.recCommitting) this.newRecordGroup();
       redraw();
     });
     ws.events.on('course', () => {
@@ -197,7 +210,13 @@ export class LanePanel {
       this.ensureVisible(ws.playback.time);
       redraw();
     });
-    ws.playback.events.on('state', (p) => (p ? this.loop() : redraw()));
+    ws.playback.events.on('state', (p) => {
+      this.newRecordGroup();
+      if (p) this.loop();
+      else redraw();
+    });
+    ws.playback.events.on('loop', redraw);
+    ws.playback.events.on('seek', () => this.newRecordGroup());
 
     this.canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     this.canvas.addEventListener('pointermove', (e) => this.onPointerMove(e));
@@ -218,6 +237,55 @@ export class LanePanel {
 
   focus(): void {
     this.element.focus();
+  }
+
+  /** 選んだ範囲の時刻（区間ループに使う） */
+  rangeTimes(): { start: number; end: number } | null {
+    const cur = this.current();
+    if (!cur || !this.range || cur.model.cmp(this.range.a, this.range.b) >= 0) return null;
+    return { start: cur.model.timeAt(this.range.a), end: cur.model.timeAt(this.range.b) };
+  }
+
+  toggleRecording(): void {
+    this.recording = !this.recording;
+    this.newRecordGroup();
+    this.element.classList.toggle('recording', this.recording);
+    if (this.recording) {
+      // テキスト欄に文字が入らないように、レーンに移る
+      if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.cm-editor')) this.element.focus();
+      this.ws.toast('リアルタイム打ち込み：再生中に 8キーで叩くと、グリッドの近い位置にノーツが入ります（もう一度で終わり）');
+    } else this.ws.toast('リアルタイム打ち込みを終わりました');
+    this.events.emit('recording', this.recording);
+    this.invalidate();
+  }
+
+  private newRecordGroup() {
+    this.recGroupTime = Date.now();
+    this.recNewGroup = true;
+    this.recLast = null;
+  }
+
+  /** 録音中に叩いたキー */
+  recordHit(act: 'don' | 'ka', code: string, shift: boolean): void {
+    const cur = this.current();
+    if (!cur) return;
+    const { model } = cur;
+    const st = this.ws.settings;
+    const pb = this.ws.playback;
+    pb.playHit(act);
+    const time = pb.time - st.recordLatencyMs * pb.speed;
+    const p = model.snap(time, this.grid);
+    if (!p) return;
+    const last = this.recLast;
+    if (st.recordBigOnDouble && last && last.act === act && last.code !== code && Math.abs(time - last.time) <= st.recordDoubleMs * pb.speed) {
+      // 同じ色をほぼ同時に2つ → 大音符
+      this.recLast = null;
+      this.commit(model, { notes: [{ p: last.p, ch: act === 'don' ? '3' : '4' }] }, true);
+      return;
+    }
+    const big = shift;
+    this.recLast = { act, code, time, p };
+    this.commit(model, { notes: [{ p, ch: act === 'don' ? (big ? '3' : '1') : big ? '4' : '2' }] }, true);
   }
 
   // ================================================================ 状態
@@ -309,6 +377,7 @@ export class LanePanel {
       ['barline', '小節線', 14],
       ['notes', 'ノーツ', 0],
       ['lyric', '歌詞', small],
+      ['wave', '波形', 44],
     ];
     const fixed = defs.reduce((a, d) => a + d[2], 0);
     const notesH = Math.max(48, this.h - fixed);
@@ -371,6 +440,8 @@ export class LanePanel {
       this.drawRange(model);
       this.drawEvents(t, model);
       this.drawNotes(model);
+      this.drawWave(t);
+      this.drawLoop();
       this.drawCursor(model, now, playing);
       ctx.restore();
       this.updateInfo(model, now);
@@ -681,6 +752,52 @@ export class LanePanel {
     ctx.globalAlpha = 1;
   }
 
+  private drawLoop() {
+    const loop = this.ws.playback.loop;
+    if (!loop) return;
+    const ctx = this.ctx;
+    const ruler = this.row('ruler');
+    const x0 = this.x(loop.start);
+    const x1 = this.x(loop.end);
+    ctx.fillStyle = 'rgba(120,220,120,0.35)';
+    ctx.fillRect(x0, ruler.y, x1 - x0, ruler.h);
+    ctx.fillStyle = 'rgba(120,220,120,0.07)';
+    ctx.fillRect(x0, ruler.y + ruler.h, x1 - x0, this.h);
+    ctx.fillStyle = '#78dc78';
+    ctx.fillRect(Math.round(x0), 0, 1, this.h);
+    ctx.fillRect(Math.round(x1), 0, 1, this.h);
+  }
+
+  private drawWave(t: TimedChart) {
+    const ctx = this.ctx;
+    const r = this.row('wave');
+    const buf = this.ws.active?.audioBuffer ?? null;
+    const mid = r.y + r.h / 2;
+    if (!buf) {
+      ctx.fillStyle = COL.text2;
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillText('曲を読み込むと、ここに波形が出ます', LW + 8, mid);
+      return;
+    }
+    const pk: Peaks = peaksOf(buf);
+    const amp = r.h / 2 - 2;
+    ctx.fillStyle = 'rgba(140,190,255,0.75)';
+    const secPerPx = 1 / this.zoom;
+    for (let x = LW; x < this.w; x++) {
+      // 曲の位置（秒）= (譜面の時刻 − OFFSET) / 1000
+      const a0 = (this.time(x) - t.offsetMs) / 1000;
+      const [mn, mx] = pk.range(a0, a0 + secPerPx);
+      if (mx <= mn) continue;
+      const y0 = mid - mx * amp;
+      const y1 = mid - mn * amp;
+      ctx.fillRect(x, y0, 1, Math.max(1, y1 - y0));
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(LW, mid, this.w - LW, 1);
+  }
+
   private drawCursor(model: LaneModel, now: number, playing: boolean) {
     const ctx = this.ctx;
     const ruler = this.row('ruler');
@@ -815,10 +932,10 @@ export class LanePanel {
     const row = this.rowAt(y);
     if (!row) return;
     const time = this.time(x);
-    if (this.ws.playback.isPlaying && row.id !== 'ruler') this.ws.playback.pause();
+    if (this.ws.playback.isPlaying && row.id !== 'ruler' && row.id !== 'wave') this.ws.playback.pause();
     this.canvas.setPointerCapture(e.pointerId);
 
-    if (row.id === 'ruler') {
+    if (row.id === 'ruler' || row.id === 'wave') {
       this.cursor = null;
       this.drag = { k: 'scrub' };
       this.ws.seek(time);
@@ -1026,7 +1143,7 @@ export class LanePanel {
       }
       return;
     }
-    if (row.id === 'ruler') return;
+    if (row.id === 'ruler' || row.id === 'wave') return;
     const ev = this.eventAt(model, row.id, x);
     if (ev) {
       this.editEvent(model, ev, x, row.y);
@@ -1150,12 +1267,16 @@ export class LanePanel {
       return;
     }
 
-    // ノーツを置く: D F J K = ドン、E R U I = カッ（Shift で大きい音符）
-    const DON = ['KeyD', 'KeyF', 'KeyJ', 'KeyK'];
-    const KA = ['KeyE', 'KeyR', 'KeyU', 'KeyI'];
+    // ノーツを置く: D F J K = ドン、E R U I = カッ（Shift で大きい音符。キーは設定で変えられる）
+    const act = actionOf(e, this.ws.settings.keymap, ['don', 'ka', 'flip', 'size', 'mirror']);
+    if ((act === 'don' || act === 'ka') && this.recording && this.ws.playback.isPlaying) {
+      handled();
+      if (!e.repeat) this.recordHit(act, code, e.shiftKey);
+      return;
+    }
     let ch: string | null = null;
-    if (DON.includes(code)) ch = e.shiftKey ? '3' : '1';
-    else if (KA.includes(code)) ch = e.shiftKey ? '4' : '2';
+    if (act === 'don') ch = e.shiftKey ? '3' : '1';
+    else if (act === 'ka') ch = e.shiftKey ? '4' : '2';
     else if (/^(Digit|Numpad)[0-9]$/.test(code)) ch = code.slice(-1);
     if (ch !== null && p) {
       handled();
@@ -1177,20 +1298,18 @@ export class LanePanel {
       return;
     }
 
-    switch (code) {
-      case 'KeyW': // ドン⇔カッ
+    switch (act) {
+      case 'flip': // ドン⇔カッ
         handled();
         this.transform(model, p, { '1': '2', '2': '1', '3': '4', '4': '3' });
         return;
-      case 'KeyQ': // 大小
+      case 'size': // 大小
         handled();
         this.transform(model, p, { '1': '3', '3': '1', '2': '4', '4': '2', '5': '6', '6': '5', '7': '9', '9': '7' });
         return;
-      case 'KeyH': // 左右反転
+      case 'mirror': // 左右反転
         handled();
         this.mirror(model);
-        return;
-      case 'Digit0':
         return;
     }
     // ツールの切り替え（Tab で選択↔前のペン）
@@ -1223,7 +1342,7 @@ export class LanePanel {
   }
 
   /** 書き換えを1回の操作として文章に入れる */
-  private commit(model: LaneModel, change: LaneChange): boolean {
+  private commit(model: LaneModel, change: LaneChange, record = false): boolean {
     const doc = this.ws.active;
     const ctx = this.ctxFor(model);
     if (!doc || !ctx) return false;
@@ -1240,7 +1359,17 @@ export class LanePanel {
     if (edits.length === 0) return true;
     const st = doc.state;
     const changes = toOffsets((l) => st.doc.line(l + 1).from, edits).sort((a, b) => a.from - b.from || a.to - b.to);
-    doc.dispatch({ changes, userEvent: 'input.lane', annotations: isolateHistory.of('full') });
+    if (record) {
+      // 1回の録音（再生）ぶんを、Undo 1回で戻せるようにまとめる
+      const annotations: import('@codemirror/state').Annotation<unknown>[] = [Transaction.time.of(this.recGroupTime)];
+      if (this.recNewGroup) annotations.push(isolateHistory.of('before'));
+      this.recNewGroup = false;
+      this.recCommitting = true;
+      doc.dispatch({ changes, userEvent: 'input.type.record', annotations });
+      this.recCommitting = false;
+    } else {
+      doc.dispatch({ changes, userEvent: 'input.lane', annotations: isolateHistory.of('full') });
+    }
     return true;
   }
 

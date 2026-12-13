@@ -3,6 +3,7 @@
  */
 import type { CompatMode } from '../core/timing';
 import type { TextEncodingName } from '../core/encoding';
+import type { KeyMap } from '../app/keys';
 
 export interface Settings {
   /** 時刻計算の互換モード。'auto' = 譜面の COMPAT: ヘッダーに従う（なければ OpenTaiko） */
@@ -36,6 +37,16 @@ export interface Settings {
   /** 自分で選んだドン・カッの音のファイル名（音そのものはブラウザ内に保存） */
   hitSoundDon: string | null;
   hitSoundKa: string | null;
+  /** 変えたキーの割り当て（変えていない操作は初期設定） */
+  keymap: KeyMap;
+  /** リアルタイム打ち込み：同じ色を2つほぼ同時に叩いたら大音符にする */
+  recordBigOnDouble: boolean;
+  /** リアルタイム打ち込み：同時とみなす間隔(ms) */
+  recordDoubleMs: number;
+  /** リアルタイム打ち込み：入力の遅れの補正(ms)。叩いた時刻からこの分だけ前に置く */
+  recordLatencyMs: number;
+  /** 密度の「1秒ごと」: 'sliding'=前後0.5秒のなめらかな値 / 'bucket'=1秒ずつ区切った値 */
+  densitySecond: 'sliding' | 'bucket';
 }
 
 const DEFAULTS: Settings = {
@@ -55,6 +66,11 @@ const DEFAULTS: Settings = {
   laneAdvance: true,
   hitSoundDon: null,
   hitSoundKa: null,
+  keymap: {},
+  recordBigOnDouble: true,
+  recordDoubleMs: 30,
+  recordLatencyMs: 0,
+  densitySecond: 'sliding',
 };
 
 const KEY = 'tja-editor.settings.v1';

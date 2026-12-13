@@ -252,3 +252,28 @@ export function applyEditsToText(text: string, edits: TextEdit[]): string {
   for (const o of offs) out = out.slice(0, o.from) + o.insert + out.slice(o.to);
   return out;
 }
+
+// ---------------------------------------------------------------- ヘッダーの値
+
+/** ヘッダーの値だけを書き換える（キー・コロン・行末コメントはそのまま） */
+export function editHeaderValue(lines: readonly string[], h: HeaderItem, value: string): TextEdit {
+  const raw = lines[h.line];
+  const tk = lexLine(raw);
+  const colon = raw.indexOf(':', tk.codeStart);
+  if (colon < 0) throw new EditError('ヘッダーの行ではありません');
+  let from = colon + 1;
+  while (from < tk.codeEnd && (raw[from] === ' ' || raw[from] === '\t')) from++;
+  return { line: h.line, from, to: Math.max(from, tk.codeEnd), insert: value };
+}
+
+/** OFFSET の値を delta 秒ずらした文字列（元の小数の桁数を保つ。最低2桁） */
+export function shiftOffsetValue(old: string, delta: number): string {
+  const v = Number(old.trim());
+  const base = Number.isFinite(v) ? v : 0;
+  const decOld = (/\.(\d+)/.exec(old.trim())?.[1].length ?? 0);
+  const decDelta = (/\.(\d+)/.exec(String(delta))?.[1].length ?? 0);
+  const dec = Math.min(6, Math.max(2, decOld, decDelta));
+  let s = (Math.round((base + delta) * 10 ** dec) / 10 ** dec).toFixed(dec);
+  if (s === `-${(0).toFixed(dec)}`) s = (0).toFixed(dec);
+  return s;
+}

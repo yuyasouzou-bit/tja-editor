@@ -5,7 +5,7 @@
  */
 import { createDockview, themeDark, type DockviewApi, type IContentRenderer } from 'dockview-core';
 
-export type PanelId = 'text' | 'preview' | 'lanes';
+export type PanelId = 'text' | 'preview' | 'lanes' | 'density';
 
 export interface PanelDef {
   id: PanelId;
@@ -108,6 +108,11 @@ export class Layout {
     if (saved) {
       try {
         api.fromJSON(JSON.parse(saved));
+        // 後から増えたウィンドウ（密度）は、レーンと同じ場所にタブで足す
+        for (const p of this.panels) {
+          if (api.getPanel(p.id) || !api.getPanel('lanes')) continue;
+          api.addPanel({ id: p.id, component: p.id, title: p.title, position: { referencePanel: 'lanes', direction: 'within' }, inactive: true });
+        }
         restored = this.panels.every((p) => api.getPanel(p.id));
       } catch {
         restored = false;
@@ -133,6 +138,15 @@ export class Layout {
         position: { referencePanel: 'preview', direction: 'below' },
         initialHeight: Math.round(h * 0.52),
       });
+      if (byId.has('density')) {
+        api.addPanel({
+          id: 'density',
+          component: 'density',
+          title: byId.get('density')!.title,
+          position: { referencePanel: 'lanes', direction: 'within' },
+          inactive: true,
+        });
+      }
     }
     api.onDidLayoutChange(() => this.saveLayout());
   }
@@ -170,7 +184,8 @@ export class Layout {
     this.tabBar.append(split);
 
     this.tabBody.replaceChildren();
-    const shown: PanelId[] = this.splitTabs && this.activeTab !== 'text' ? ['preview', 'lanes'] : [this.activeTab];
+    const shown: PanelId[] =
+      this.splitTabs && this.activeTab !== 'text' ? ['preview', this.activeTab === 'density' ? 'density' : 'lanes'] : [this.activeTab];
     for (const id of shown) {
       const def = this.panels.find((p) => p.id === id)!;
       const wrap = document.createElement('div');

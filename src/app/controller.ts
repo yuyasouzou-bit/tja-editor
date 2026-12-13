@@ -9,7 +9,10 @@ import type { Workspace } from '../editor/workspace';
 import type { TextPanel } from '../text/textPanel';
 import type { PreviewPanel } from '../preview/previewPanel';
 import type { Layout } from '../ui/layout';
-import { measureAtTime } from '../editor/query';
+import { formatTime, measureAtTime } from '../editor/query';
+import { editHeaderValue, shiftOffsetValue } from '../core/edit';
+import type { HeaderItem } from '../core/parser';
+import type { LanePanel } from '../lanes/lanePanel';
 import {
   canOpenFolder,
   collectFiles,
@@ -58,6 +61,8 @@ export class AppController {
   ui: ControllerUi | null = null;
   layout: Layout | null = null;
   private autosaved = new WeakMap<EditorDocument, number>();
+  /** レーンエディタ（main.ts がつなぐ） */
+  lanes: LanePanel | null = null;
 
   constructor(
     readonly ws: Workspace,
@@ -283,6 +288,69 @@ export class AppController {
 
   async discard(r: AutosaveRecord): Promise<void> {
     await deleteAutosave(r.key).catch(() => {});
+  }
+
+  // ------------------------------------------------------------ OFFSET・ループ・メトロノーム・打ち込み
+
+  /** OFFSET を dir × step 秒ずらす（OFFSET: の行の値だけを書き換える） */
+  stepOffset(dir: -1 | 1, step = 0.01): void {
+    const doc = this.ws.active;
+    if (!doc) return;
+    const p = doc.parsed;
+    const delta = dir * step;
+    let h: HeaderItem | undefined;
+    for (let i = p.allHeaders.length - 1; i >= 0; i--) {
+      if (p.allHeaders[i].key === 'OFFSET') {
+        h = p.allHeaders[i];
+        break;
+      }
+    }
+    let changes: { from: number; to: number; insert: string };
+    let value: string;
+    if (h) {
+      value = shiftOffsetValue(h.value, delta);
+      const e = editHeaderValue(doc.lines, h, value);
+      const from = doc.state.doc.line(e.line + 1).from;
+      changes = { from: from + e.from, to: from + e.to, insert: e.insert };
+    } else {
+      // OFFSET が無いときは、BPM の行の下（無ければ1行目）に作る
+      value = shiftOffsetValue('0', delta);
+      const bpm = p.globalHeaders.find((x) => x.key === 'BPM');
+      if (bpm) {
+        const ln = doc.state.doc.line(bpm.line + 1);
+        changes = { from: ln.to, to: ln.to, insert: `${doc.state.lineBreak}OFFSET:${value}` };
+      } else changes = { from: 0, to: 0, insert: `OFFSET:${value}${doc.state.lineBreak}` };
+    }
+    doc.dispatch({ changes, userEvent: 'input.offset' });
+    this.ws.toast(`OFFSET ${value}`);
+  }
+
+  toggleMetronome(): void {
+    this.ws.playback.setMetronome(!this.ws.playback.metronome);
+  }
+
+  /** 区間ループ：レーンで選んだ範囲（なければ今の小節）をくり返す。もう一度で解除 */
+  toggleLoop(): void {
+    const pb = this.ws.playback;
+    if (pb.loop) {
+      pb.setLoop(null);
+      this.ws.toast('区間ループを解除しました');
+      return;
+    }
+    let r = this.lanes?.rangeTimes() ?? null;
+    if (!r) {
+      const t = this.ws.timing();
+      const doc = this.ws.active;
+      const m = t && doc ? measureAtTime(t, pb.time, doc.branch) : null;
+      if (m) r = { start: m.startTime, end: m.endTime };
+    }
+    if (!r) return;
+    pb.setLoop(r);
+    this.ws.toast(`区間ループ ${formatTime(r.start)} 〜 ${formatTime(r.end)}（もう一度で解除）`);
+  }
+
+  toggleRecord(): void {
+    this.lanes?.toggleRecording();
   }
 
   // ------------------------------------------------------------ 再生・移動

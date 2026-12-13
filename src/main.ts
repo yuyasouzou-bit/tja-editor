@@ -9,6 +9,7 @@ import { Workspace } from './editor/workspace';
 import { TextPanel } from './text/textPanel';
 import { PreviewPanel } from './preview/previewPanel';
 import { LanePanel } from './lanes/lanePanel';
+import { DensityPanel } from './stats/densityPanel';
 import { Layout } from './ui/layout';
 import { AppController } from './app/controller';
 import { installShortcuts } from './app/shortcuts';
@@ -23,8 +24,10 @@ const text = new TextPanel(ws, {
 });
 preview = new PreviewPanel(ws);
 const lanes = new LanePanel(ws);
+const density = new DensityPanel(ws);
 
 const controller: AppController = new AppController(ws, text, preview);
+controller.lanes = lanes;
 
 mount(App, {
   target: document.getElementById('app')!,
@@ -35,6 +38,7 @@ mount(App, {
         { id: 'text', title: 'テキスト', element: text.element },
         { id: 'preview', title: 'プレビュー', element: preview.element },
         { id: 'lanes', title: 'レーン', element: lanes.element },
+        { id: 'density', title: '密度', element: density.element },
       ]);
     },
   },

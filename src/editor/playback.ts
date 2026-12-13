@@ -15,12 +15,18 @@ export interface PlaybackSource {
   offsetMs: number;
   music: AudioBuffer | null;
   endTime: number;
+  /** メトロノームの拍（時刻順）。strong = 小節の頭 */
+  beats?: readonly { time: number; strong: boolean }[];
 }
+
+type HitKind = 'don' | 'ka' | 'donBig' | 'kaBig' | 'tick' | 'tickHi';
 
 export interface PlaybackEvents extends Record<string, unknown> {
   state: boolean; // 再生中か
   seek: number;
   speed: number;
+  loop: { start: number; end: number } | null;
+  metronome: boolean;
 }
 
 const LOOKAHEAD_MS = 160;
@@ -31,8 +37,9 @@ export class Playback {
   private ctx: AudioContext | null = null;
   private musicGain: GainNode | null = null;
   private hitGain: GainNode | null = null;
-  private buffers: { don: AudioBuffer; ka: AudioBuffer; donBig: AudioBuffer; kaBig: AudioBuffer; tick: AudioBuffer } | null =
-    null;
+  private buffers: Record<HitKind, AudioBuffer> | null = null;
+  private _loop: { start: number; end: number } | null = null;
+  private _metronome = false;
   private playing = false;
   private anchorCtx = 0;
   private anchorTime = 0;
@@ -108,10 +115,41 @@ export class Playback {
     if (this.customBytes[kind] === bytes) this.custom[kind] = buf;
   }
 
-  private bufferOf(kind: 'don' | 'ka' | 'donBig' | 'kaBig' | 'tick'): AudioBuffer {
+  private bufferOf(kind: HitKind): AudioBuffer {
     if (kind === 'don' || kind === 'donBig') return this.custom.don ?? this.buffers![kind];
     if (kind === 'ka' || kind === 'kaBig') return this.custom.ka ?? this.buffers![kind];
     return this.buffers![kind];
+  }
+
+  get loop(): { start: number; end: number } | null {
+    return this._loop;
+  }
+
+  /** 区間ループ（null で解除）。再生位置が区間の外なら頭へ移る */
+  setLoop(loop: { start: number; end: number } | null): void {
+    this._loop = loop && loop.end - loop.start > 1 ? { ...loop } : null;
+    if (this._loop && this.playing && (this.time < this._loop.start - 1 || this.time > this._loop.end)) this.seek(this._loop.start);
+    else if (this._loop && !this.playing && (this.pausedTime < this._loop.start || this.pausedTime > this._loop.end)) this.seek(this._loop.start);
+    this.events.emit('loop', this._loop);
+  }
+
+  get metronome(): boolean {
+    return this._metronome;
+  }
+
+  setMetronome(on: boolean): void {
+    this._metronome = on;
+    this.events.emit('metronome', on);
+  }
+
+  /** 譜面（OFFSET やノーツ）が変わったとき、再生中なら今の位置から鳴らし直す */
+  resync(): void {
+    if (!this.playing) return;
+    const t = this.time;
+    this.stopSources();
+    this.anchorCtx = this.ctx!.currentTime;
+    this.anchorTime = t;
+    this.startSources();
   }
 
   setVolumes(music: number, hit: number): void {
@@ -172,7 +210,7 @@ export class Playback {
   }
 
   /** 1音だけ鳴らす（打ち込み時の確認音など） */
-  playHit(kind: 'don' | 'ka' | 'donBig' | 'kaBig' | 'tick'): void {
+  playHit(kind: HitKind): void {
     const ctx = this.ensureContext();
     if (!this.buffers || !this.hitGain) return;
     const src = ctx.createBufferSource();
@@ -233,13 +271,31 @@ export class Playback {
 
   private scheduleHits() {
     if (!this.playing || !this.ctx || !this.buffers) return;
+    // 区間ループ：終わりに来たら頭へ
+    if (this._loop && this.time >= this._loop.end) {
+      this.seek(this._loop.start);
+      return;
+    }
     const src = this.getSource();
     const from = this.scheduledUntil;
-    const to = this.time + LOOKAHEAD_MS * this._speed;
+    let to = this.time + LOOKAHEAD_MS * this._speed;
+    if (this._loop) to = Math.min(to, this._loop.end - 0.5);
+    if (to <= from) return;
     this.scheduledUntil = to;
     // 予約が終わった音を片付ける
     const now = this.ctx.currentTime;
     if (this.scheduled.length > 256) this.scheduled = this.scheduled.filter((s) => (s as unknown as { _end: number })._end > now);
+    if (src?.beats && this._metronome) {
+      const bs = src.beats;
+      let lo = 0;
+      let hi = bs.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (bs[mid].time <= from) lo = mid + 1;
+        else hi = mid;
+      }
+      for (let k = lo; k < bs.length && bs[k].time <= to; k++) this.scheduleBuffer(bs[k].strong ? 'tickHi' : 'tick', bs[k].time);
+    }
     if (!src || !this.hitSoundsEnabled) return;
     const notes = src.notes;
     // from < note.time <= to のノーツ（notes は時刻順とは限らないが、ほぼ順番なので二分探索してから前後を見る）
@@ -271,7 +327,7 @@ export class Playback {
     }
   }
 
-  private scheduleBuffer(kind: 'don' | 'ka' | 'donBig' | 'kaBig' | 'tick', chartTime: number) {
+  private scheduleBuffer(kind: HitKind, chartTime: number) {
     const ctx = this.ctx!;
     const when = this.ctxTimeOf(chartTime);
     if (when < ctx.currentTime - 0.01) return;
@@ -324,5 +380,6 @@ function makeHitSounds(ctx: AudioContext) {
       return gain * env * (0.55 * Math.sin(2 * Math.PI * 1250 * t) + 0.35 * Math.sin(2 * Math.PI * 2650 * t) + 0.35 * noise());
     });
   const tick = make(0.05, (t) => 0.5 * Math.exp(-t * 80) * Math.sin(2 * Math.PI * 1800 * t));
-  return { don: don(0.9), donBig: don(1.0), ka: ka(0.55), kaBig: ka(0.7), tick };
+  const tickHi = make(0.06, (t) => 0.7 * Math.exp(-t * 70) * Math.sin(2 * Math.PI * 2600 * t));
+  return { don: don(0.9), donBig: don(1.0), ka: ka(0.55), kaBig: ka(0.7), tick, tickHi };
 }

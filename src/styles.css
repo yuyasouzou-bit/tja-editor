@@ -617,3 +617,138 @@ dialog.settings .sound-name {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 密度 */
+.density-panel {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+}
+.density-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+  color: var(--fg2);
+}
+.density-bar select {
+  font-size: 12px;
+}
+.density-hover {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.density-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.density-summary b {
+  color: var(--fg2);
+  font-weight: normal;
+}
+.density-summary .linkish {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #ff8a70;
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: 12px;
+}
+.density-canvas {
+  flex: 1;
+  min-height: 80px;
+  position: relative;
+  overflow: hidden;
+}
+.density-canvas canvas {
+  display: block;
+  cursor: pointer;
+}
+.density-table {
+  max-height: 34%;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+.density-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.density-table th,
+.density-table td {
+  padding: 2px 8px;
+  text-align: right;
+  white-space: nowrap;
+}
+.density-table th:first-child,
+.density-table td:first-child {
+  text-align: left;
+}
+.density-table th {
+  color: var(--fg2);
+  font-weight: normal;
+  position: sticky;
+  top: 0;
+  background: var(--bg2);
+}
+.density-table tbody tr {
+  cursor: pointer;
+}
+.density-table tbody tr:hover {
+  background: var(--bg3);
+}
+.density-table tbody tr.on {
+  background: #43b9d42a;
+}
+
+/* 録音中 */
+.lane-panel.recording .lane-toolbar {
+  background: #4a1e22;
+}
+
+.toolbar button.on {
+  background: #43b9d4;
+  color: #000;
+  border-color: #43b9d4;
+}
+.toolbar button.rec {
+  background: #e5534b;
+  color: #fff;
+  border-color: #e5534b;
+}
+dialog.settings h3 {
+  margin: 16px 0 6px;
+  font-size: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+dialog.settings table.keymap {
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+dialog.settings table.keymap td {
+  padding: 2px 6px;
+}
+dialog.settings table.keymap button {
+  min-width: 44px;
+  margin: 1px 2px;
+  font-size: 12px;
+  padding: 1px 6px;
+}
+dialog.settings table.keymap button.capturing {
+  background: #e8b13c;
+  color: #000;
+}
+dialog.settings .buttons.left {
+  justify-content: flex-start;
+}

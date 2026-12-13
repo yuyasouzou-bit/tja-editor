@@ -7,6 +7,8 @@
   import { formatTime } from '../editor/query';
   import type { AutosaveRecord } from '../io/idb';
   import type { Toast } from '../editor/workspace';
+  import { lastHeaderValue } from '../core/parser';
+  import { KEY_ACTIONS, bindingFromEvent, bindingsOf, keyLabel, type KeyAction } from '../app/keys';
 
   let { c, layoutHost }: { c: AppController; layoutHost: (el: HTMLElement) => void } = $props();
   const ws = $derived(c.ws);
@@ -36,6 +38,32 @@
   const parsed = $derived.by(() => (void tick, doc?.parsed ?? null));
   const timing = $derived.by(() => (void tick, doc ? ws.timing(doc) : null));
   const settings = $derived.by(() => (void tick, { ...ws.settings }));
+  const offsetText = $derived.by(() => (void tick, parsed ? (lastHeaderValue(parsed, 'OFFSET')?.trim() || '0') : ''));
+  let metronome = $state(false);
+  let looping = $state(false);
+  let recording = $state(false);
+  let capturing = $state<{ id: KeyAction; idx: number } | null>(null);
+
+  /** キーの割り当てを変える：次に押したキーを覚える */
+  function onCaptureKey(e: KeyboardEvent) {
+    if (!capturing) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') {
+      capturing = null;
+      return;
+    }
+    const b = bindingFromEvent(e);
+    if (!b) return;
+    const map = { ...ws.settings.keymap };
+    const arr = [...bindingsOf(map, capturing.id)];
+    arr[capturing.idx] = b;
+    map[capturing.id] = arr;
+    const other = KEY_ACTIONS.find((a) => a.id !== capturing!.id && bindingsOf(map, a.id).includes(b));
+    if (other) ws.toast(`${keyLabel(b)} は「${other.label}」にも割り当てられています`, 'warn');
+    ws.updateSettings({ keymap: map });
+    capturing = null;
+  }
 
   const courseOptions = $derived.by(() => {
     void tick;
@@ -82,6 +110,9 @@
         else updateTime();
       }),
       ws.playback.events.on('seek', updateTime),
+      ws.playback.events.on('metronome', (m) => (metronome = m)),
+      ws.playback.events.on('loop', (l) => (looping = !!l)),
+      ...(c.lanes ? [c.lanes.events.on('recording', (r) => (recording = r))] : []),
     ];
     c.ui = {
       askUnmappable: (chars) =>
@@ -172,7 +203,7 @@
   const fmtDate = (t: number) => new Date(t).toLocaleString('ja-JP');
 </script>
 
-<svelte:window ondragover={onDragOver} ondrop={onDrop} ondragleave={(e) => { if (!e.relatedTarget) dragging = false; }} />
+<svelte:window onkeydowncapture={onCaptureKey} ondragover={onDragOver} ondrop={onDrop} ondragleave={(e) => { if (!e.relatedTarget) dragging = false; }} />
 
 <div class="app">
   <!-- ボタンを押してもフォーカスを取らない（スペースで再生したときに、ボタンがもう一度押されないように） -->
@@ -216,6 +247,14 @@
       <button onclick={() => c.stepScrollRate(-1)} title="見た目の速さを下げる（[）">[</button>
       <span class="val" title="ノーツの見た目の速さ（tja は変わりません）">見た目×{settings.previewScrollRate.toFixed(1)}</span>
       <button onclick={() => c.stepScrollRate(1)} title="見た目の速さを上げる（]）">]</button>
+    </div>
+    <div class="group">
+      <button onclick={(e) => c.stepOffset(-1, e.shiftKey ? 0.1 : 0.01)} disabled={!doc} title="OFFSET を −0.01 秒（O。Shift で −0.1）">−</button>
+      <span class="val" title="OFFSET（秒）">OFFSET {offsetText}</span>
+      <button onclick={(e) => c.stepOffset(1, e.shiftKey ? 0.1 : 0.01)} disabled={!doc} title="OFFSET を ＋0.01 秒（P。Shift で ＋0.1）">＋</button>
+      <button class:on={metronome} onclick={() => c.toggleMetronome()} title="メトロノーム（M）">メトロノーム</button>
+      <button class:on={looping} onclick={() => c.toggleLoop()} disabled={!doc} title="区間ループ（L）。レーンで選んだ範囲、なければ今の小節をくり返す">ループ</button>
+      <button class:rec={recording} onclick={() => c.toggleRecord()} disabled={!doc} title="リアルタイム打ち込み（Ctrl+R）。再生中に 8キーで叩くとノーツが入る">● 録音</button>
     </div>
     <div class="group right">
       <button onclick={() => settingsDialog.showModal()} title="設定">設定</button>
@@ -284,7 +323,7 @@
       <option value="fixed96">96文字（48文字×2行）</option>
       <option value="min">必要最小限にまとめる</option>
     </select>
-    <small>レーンエディタ（次の段階）で使います</small>
+    <small>レーンエディタで、入りきらない細かさのノーツを置いたときに使います</small>
   </label>
   <label>
     半角だけのファイル・新しい譜面の文字コード
@@ -313,6 +352,40 @@
       {#if name}<button onclick={() => c.resetHitSound(kind as 'don' | 'ka')}>標準に戻す</button>{/if}
     </div>
   {/each}
+  <h3>リアルタイム打ち込み（録音）</h3>
+  <label class="check">
+    <input type="checkbox" checked={settings.recordBigOnDouble} onchange={(e) => ws.updateSettings({ recordBigOnDouble: (e.target as HTMLInputElement).checked })} />
+    同じ色を2つほぼ同時に叩いたら大音符にする（切ると、ふつうの音符1つ）
+  </label>
+  <label>
+    同時とみなす間隔（ms） <input type="number" min="5" max="100" value={settings.recordDoubleMs} onchange={(e) => ws.updateSettings({ recordDoubleMs: Number((e.target as HTMLInputElement).value) || 30 })} />
+  </label>
+  <label>
+    入力の遅れの補正（ms） <input type="number" min="-200" max="300" value={settings.recordLatencyMs} onchange={(e) => ws.updateSettings({ recordLatencyMs: Number((e.target as HTMLInputElement).value) || 0 })} />
+    <small>ノーツがいつも後ろにずれて入るときは、ずれた分を正の数で入れます</small>
+  </label>
+  <h3>キーの割り当て</h3>
+  <table class="keymap">
+    <tbody>
+      {#each KEY_ACTIONS as a (a.id)}
+        <tr>
+          <td>{a.label}</td>
+          <td>
+            {#each bindingsOf(settings.keymap, a.id) as b, i (i)}
+              <button class:capturing={capturing?.id === a.id && capturing?.idx === i} onclick={() => (capturing = { id: a.id, idx: i })} title="押してから、割り当てたいキーを押す（Esc でやめる）">
+                {capturing?.id === a.id && capturing?.idx === i ? 'キーを押す…' : keyLabel(b)}
+              </button>
+            {/each}
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+  <div class="buttons left">
+    <button onclick={() => ws.updateSettings({ keymap: {} })}>キーの割り当てを初期設定に戻す</button>
+  </div>
+  <small>テキスト欄の Alt+英字（命令の入力）は変えられません。</small>
+  <h3>音</h3>
   <label>
     曲の音量 <input type="range" min="0" max="1" step="0.05" value={settings.musicVolume} oninput={(e) => setNum('musicVolume', e)} />
   </label>

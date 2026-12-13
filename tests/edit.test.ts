@@ -127,3 +127,16 @@ describe('BALLOON の連動', () => {
     expect(out).toBe(['COURSE:Oni', 'BALLOON:12', '#START', '7008,', '#END'].join('\n'));
   });
 });
+
+describe('ヘッダーの値', () => {
+  it('OFFSET を 0.01 秒ずつずらす（桁数は保つ）', async () => {
+    const { shiftOffsetValue, editHeaderValue } = await import('../src/core/edit');
+    expect(shiftOffsetValue('-1', 0.01)).toBe('-0.99');
+    expect(shiftOffsetValue('-1.234', -0.01)).toBe('-1.244');
+    expect(shiftOffsetValue('0.01', -0.01)).toBe('0.00');
+    expect(shiftOffsetValue('', 0.1)).toBe('0.10');
+    const t = ['OFFSET: -1.5 // メモ', '#START'].join('\n');
+    const p = parseTja(t);
+    expect(applyEditsToText(t, [editHeaderValue(t.split('\n'), p.allHeaders[0], '-1.49')])).toBe('OFFSET: -1.49 // メモ\n#START');
+  });
+});
