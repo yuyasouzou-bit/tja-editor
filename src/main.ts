@@ -1,6 +1,7 @@
 /**
  * アプリの入口。3つのウィンドウ（テキスト・プレビュー・レーン）と作業場をつなぐ。
  */
+import { applyTheme } from './ui/themeColors';
 import { mount } from 'svelte';
 import './vendor/dockview.css';
 import './styles.css';
@@ -21,6 +22,8 @@ import { TrialMode } from './play/trialMode';
 import { installShortcuts } from './app/shortcuts';
 
 const ws = new Workspace();
+// 保存してある見た目（色）を、画面を作る前に当てる
+applyTheme(ws.settings.theme);
 let preview: PreviewPanel;
 const text = new TextPanel(ws, {
   togglePlay: () => ws.playback.toggle(),

@@ -15,6 +15,7 @@ import { stateAtTime, formatTime } from '../editor/query';
 import { PX_PER_4BEATS, scrollOffset } from './position';
 import { isMissable } from '../play/trial';
 import type { TrialView } from '../play/trialMode';
+import { darken, themeColor, themeStamp } from '../ui/themeColors';
 
 export interface PreviewOptions {
   time: number;
@@ -26,7 +27,6 @@ export interface PreviewOptions {
   playbackSpeed: number;
   playing: boolean;
   courseLabel: string;
-  dark: boolean;
   /** 試し打ち中なら、その判定（叩いたノーツを消し、判定を出す） */
   trial?: TrialView | null;
 }
@@ -37,11 +37,20 @@ const LANE_H = 196;
 const R_SMALL = 41;
 const R_BIG = 62;
 
+/** 色。ドン・カッ・連打・風船はテーマ（styles.css の変数）で変わる */
 const COLORS = {
-  don: '#f2492e',
-  ka: '#43b9d4',
-  roll: '#f6c018',
-  balloon: '#f57f17',
+  get don() {
+    return themeColor('--note-don', '#f2492e');
+  },
+  get ka() {
+    return themeColor('--note-ka', '#43b9d4');
+  },
+  get roll() {
+    return themeColor('--note-roll', '#f6c018');
+  },
+  get balloon() {
+    return themeColor('--note-balloon', '#f57f17');
+  },
   kusudama: '#e8a020',
   kadon: '#a35be0',
   bomb: '#3a3a3a',
@@ -55,16 +64,18 @@ type SpriteKey = string;
 export class PreviewRenderer {
   private sprites = new Map<SpriteKey, HTMLCanvasElement>();
   private spriteScale = -1;
+  private spriteStamp = -1;
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: number, t: TimedChart | null, o: PreviewOptions): void {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = o.dark ? '#15161b' : '#e9e9ee';
+    ctx.fillStyle = themeColor('--pv-bg', '#15161b');
     ctx.fillRect(0, 0, w, h);
     // 画面の大きさ: 横幅を 1280 とみなす。縦が足りなければ縦に合わせる
     const s = Math.max(0.15, Math.min(w / BASE_W, (h * 0.62) / LANE_H));
-    if (s !== this.spriteScale) {
+    if (s !== this.spriteScale || themeStamp() !== this.spriteStamp) {
       this.sprites.clear();
       this.spriteScale = s;
+      this.spriteStamp = themeStamp();
     }
     const cy = Math.round(h * 0.5);
     const laneH = LANE_H * s;
@@ -75,15 +86,15 @@ export class PreviewRenderer {
     const st = t ? stateAtTime(t, o.time, branch) : null;
 
     // レーン
-    ctx.fillStyle = st?.gogo ? (o.dark ? '#4a1e22' : '#f5c4c0') : o.dark ? '#2a2b31' : '#3b3b42';
+    ctx.fillStyle = st?.gogo ? themeColor('--pv-lane-gogo', '#4a1e22') : themeColor('--pv-lane', '#2a2b31');
     ctx.fillRect(0, laneTop, w, laneH);
-    ctx.fillStyle = o.dark ? '#3a3b42' : '#55555e';
+    ctx.fillStyle = themeColor('--pv-lane-edge', '#3a3b42');
     ctx.fillRect(0, laneTop - 3 * s, w, 3 * s);
     ctx.fillRect(0, laneTop + laneH, w, 3 * s);
 
     // 判定枠
     ctx.lineWidth = Math.max(1, 3 * s);
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.strokeStyle = themeColor('--pv-judge', 'rgba(255,255,255,0.55)');
     ctx.beginPath();
     ctx.arc(judgeX, cy, R_BIG * s, 0, Math.PI * 2);
     ctx.stroke();
@@ -203,7 +214,7 @@ export class PreviewRenderer {
     ctx.font = `${fs}px system-ui, sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
-    ctx.fillStyle = o.dark ? '#d8d8e0' : '#222';
+    ctx.fillStyle = themeColor('--pv-text', '#d8d8e0');
     const z = tr.zones;
     ctx.fillText(
       `試し打ち  良 ${c.perfect}  可 ${c.good}  不可 ${c.poor + c.miss}${c.miss ? `（見逃し ${c.miss}）` : ''}  連打 ${c.roll}  （${c.judged}/${c.total}）   幅 良${z.good}・可${z.ok}・不可${z.bad}ms`,
@@ -289,7 +300,15 @@ export class PreviewRenderer {
     g.beginPath();
     g.arc(m, m, r * 0.9, 0, Math.PI * 2);
     g.fill();
-    g.fillStyle = fill;
+    if (themeColor('--note-shade', '0') === '1') {
+      // プロセカ風：面の外側だけ少し暗くする
+      const grad = g.createRadialGradient(m, m, r * 0.3, m, m, r * 0.76);
+      grad.addColorStop(0, fill);
+      grad.addColorStop(1, darken(fill, 0.2));
+      g.fillStyle = grad;
+    } else {
+      g.fillStyle = fill;
+    }
     g.beginPath();
     g.arc(m, m, r * 0.76, 0, Math.PI * 2);
     g.fill();
@@ -369,7 +388,7 @@ export class PreviewRenderer {
     ctx.font = `${fs}px system-ui, sans-serif`;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
-    ctx.fillStyle = o.dark ? '#d8d8e0' : '#222';
+    ctx.fillStyle = themeColor('--pv-text', '#d8d8e0');
     const lh = fs + 4;
     let y = 8;
     ctx.fillText(`${o.courseLabel}   ${formatTime(o.time)}`, 10, y);

@@ -10,6 +10,7 @@
   import { lastHeaderValue } from '../core/parser';
   import { KEY_ACTIONS, bindingFromEvent, bindingsOf, keyLabel, type KeyAction } from '../app/keys';
   import { roundBpm } from '../audio/tap';
+  import { THEME_LABELS, type ThemeName } from './themeColors';
 
   let { c, layoutHost }: { c: AppController; layoutHost: (el: HTMLElement) => void } = $props();
   const ws = $derived(c.ws);
@@ -322,6 +323,14 @@
 
 <dialog bind:this={settingsDialog} class="settings">
   <h2>設定</h2>
+  <label>
+    見た目
+    <select value={settings.theme} onchange={(e) => ws.updateSettings({ theme: (e.target as HTMLSelectElement).value as ThemeName })}>
+      {#each Object.entries(THEME_LABELS) as [value, label] (value)}
+        <option {value}>{label}</option>
+      {/each}
+    </select>
+  </label>
   <label>
     保存ボタンの動き
     <select value={settings.saveMode} onchange={(e) => ws.updateSettings({ saveMode: (e.target as HTMLSelectElement).value as 'saveAs' | 'overwrite' })}>

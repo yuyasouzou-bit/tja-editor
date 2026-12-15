@@ -7,6 +7,7 @@ import type { KeyMap } from '../app/keys';
 
 import type { Rhythm } from '../lanes/rhythms';
 import type { StreamGap } from '../stats/hands';
+import type { ThemeName } from '../ui/themeColors';
 
 export interface Settings {
   /** 時刻計算の互換モード。'auto' = 譜面の COMPAT: ヘッダーに従う（なければ OpenTaiko） */
@@ -58,6 +59,8 @@ export interface Settings {
   densitySecond: 'sliding' | 'bucket';
   /** 運手の分析：となりのノーツとの間がこの音符以下なら「つながり」とする（0 = 全部つなげる） */
   handGap: StreamGap;
+  /** 見た目（色）: ダーク・ライト・OpenTaiko風・プロセカ風 */
+  theme: ThemeName;
 }
 
 const DEFAULTS: Settings = {
@@ -86,6 +89,7 @@ const DEFAULTS: Settings = {
   recordLatencyMs: 0,
   densitySecond: 'sliding',
   handGap: 16,
+  theme: 'dark',
 };
 
 const KEY = 'tja-editor.settings.v1';
@@ -94,7 +98,9 @@ export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { ...DEFAULTS };
-    return { ...DEFAULTS, ...JSON.parse(raw) };
+    const s: Settings = { ...DEFAULTS, ...JSON.parse(raw) };
+    if (!['dark', 'light', 'opentaiko', 'proseka'].includes(s.theme)) s.theme = 'dark';
+    return s;
   } catch {
     return { ...DEFAULTS };
   }

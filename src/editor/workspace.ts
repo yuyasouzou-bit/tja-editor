@@ -7,6 +7,7 @@ import { EditorDocument } from './document';
 import { Emitter } from './emitter';
 import { Playback, type PlaybackSource } from './playback';
 import { loadSettings, saveSettings, type Settings } from './settings';
+import { applyTheme } from '../ui/themeColors';
 import { SourceFile } from '../core/sourcefile';
 import { DIFFICULTY_LABELS_JA } from '../core/parser';
 import { BRANCH_NAMES, type TimedChart } from '../core/timing';
@@ -101,6 +102,8 @@ export class Workspace {
     saveSettings(this.settings);
     if ('musicVolume' in patch || 'hitVolume' in patch) this.playback.setVolumes(this.settings.musicVolume, this.settings.hitVolume);
     if ('playbackSpeed' in patch) this.playback.setSpeed(this.settings.playbackSpeed);
+    // 色を先に切り替えてから、各画面に描き直してもらう
+    if ('theme' in patch) applyTheme(this.settings.theme);
     this.events.emit('settings', this.settings);
   }
 

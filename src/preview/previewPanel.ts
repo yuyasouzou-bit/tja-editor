@@ -104,7 +104,6 @@ export class PreviewPanel {
       playbackSpeed: ws.playback.speed,
       playing: ws.playback.isPlaying,
       courseLabel: ws.courseLabel(doc),
-      dark: true,
       trial: this.trialView(),
     });
   }

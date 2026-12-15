@@ -7,6 +7,7 @@ import { ScrollMode, type TimedChart } from '../core/timing';
 import { formatTime } from '../editor/query';
 import { scrollSeries, type ScrollPoint, type ScrollSeries } from './scrollGraph';
 import { num, scrollText } from './scrollOps';
+import { themeColor } from '../ui/themeColors';
 
 type View = 'visual' | 'scroll' | 'bpm';
 
@@ -172,7 +173,7 @@ export class ScrollPanel {
     if (this.w <= 1) return;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#16171c';
+    ctx.fillStyle = themeColor('--canvas-bg', '#16171c');
     ctx.fillRect(0, 0, this.w, this.h);
     const cur = this.current();
     if (!cur) {
@@ -208,9 +209,9 @@ export class ScrollPanel {
     const step = niceStep((hi - lo) / 4);
     for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) {
       const yy = Math.round(y(v)) + 0.5;
-      ctx.fillStyle = Math.abs(v) < step * 1e-6 ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.08)';
+      ctx.fillStyle = Math.abs(v) < step * 1e-6 ? themeColor('--grid-strong', 'rgba(255,255,255,0.35)') : themeColor('--grid-line', 'rgba(255,255,255,0.08)');
       ctx.fillRect(this.padL, yy, gw, 1);
-      ctx.fillStyle = '#9a9aa8';
+      ctx.fillStyle = themeColor('--canvas-text2', '#9a9aa8');
       ctx.fillText(num(Math.abs(v) < step * 1e-6 ? 0 : v, 2), this.padL - 4, yy);
     }
     ctx.textAlign = 'center';
@@ -218,9 +219,9 @@ export class ScrollPanel {
     const tick = (t1 - t0) / 1000 > 240 ? 60000 : 30000;
     for (let tm = Math.ceil(t0 / tick) * tick; tm <= t1; tm += tick) {
       const xx = Math.round(xOf(tm)) + 0.5;
-      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillStyle = themeColor('--grid-line', 'rgba(255,255,255,0.06)');
       ctx.fillRect(xx, top, 1, gh);
-      ctx.fillStyle = '#9a9aa8';
+      ctx.fillStyle = themeColor('--canvas-text2', '#9a9aa8');
       ctx.fillText(formatTime(tm).replace(/\.\d+$/, ''), xx, top + gh + 3);
     }
     // 区間ループ
@@ -251,7 +252,7 @@ export class ScrollPanel {
     }
     // 再生位置
     const px = Math.round(xOf(this.ws.playback.time)) + 0.5;
-    ctx.fillStyle = '#ffe14a';
+    ctx.fillStyle = themeColor('--playhead', '#ffe14a');
     ctx.fillRect(px, top, 1, gh);
     // マウスにいちばん近いノーツ
     let hover = '';
@@ -271,7 +272,7 @@ export class ScrollPanel {
         const sc = scrollText({ re: p.scroll, im: p.scrollIm });
         const how = p.mode === ScrollMode.Normal ? `BPM ${num(p.bpm)} × SCROLL ${sc}` : `${MODE_NAMES[p.mode]}・BPM ${num(p.bpm)}・SCROLL ${sc}`;
         hover = `${formatTime(p.time)}・小節 ${p.measureNo}　見た目 ${num(p.visual, 2)}（${how}）`;
-        ctx.strokeStyle = '#fff';
+        ctx.strokeStyle = themeColor('--canvas-text', '#fff');
         ctx.strokeRect(Math.round(xOf(p.time)) - 3.5, Math.round(y(this.value(p))) - 3.5, 7, 7);
       }
     }

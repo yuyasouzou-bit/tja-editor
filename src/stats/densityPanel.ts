@@ -7,6 +7,7 @@ import type { TimedChart } from '../core/timing';
 import { DIFFICULTY_LABELS_JA } from '../core/parser';
 import { formatTime, measureAtTime } from '../editor/query';
 import { densityStats, instantSeries, measureSeries, npsAt, type DensityStats } from './density';
+import { themeColor } from '../ui/themeColors';
 
 type View = 'instant' | 'second' | 'measure';
 
@@ -218,7 +219,7 @@ export class DensityPanel {
     if (this.w <= 1) return;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#16171c';
+    ctx.fillStyle = themeColor('--canvas-bg', '#16171c');
     ctx.fillRect(0, 0, this.w, this.h);
     const cur = this.current();
     if (!cur) {
@@ -248,9 +249,9 @@ export class DensityPanel {
     const step = niceStep(yMax / 4);
     for (let v = 0; v <= yMax + 1e-9; v += step) {
       const yy = Math.round(y(v)) + 0.5;
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillStyle = themeColor('--grid-line', 'rgba(255,255,255,0.08)');
       ctx.fillRect(this.padL, yy, gw, 1);
-      ctx.fillStyle = '#9a9aa8';
+      ctx.fillStyle = themeColor('--canvas-text2', '#9a9aa8');
       ctx.fillText(String(Math.round(v * 10) / 10), this.padL - 4, yy);
     }
     const [t0, t1] = this.range(t, st);
@@ -261,9 +262,9 @@ export class DensityPanel {
     const tick = (t1 - t0) / 1000 > 240 ? 60000 : 30000;
     for (let tm = Math.ceil(t0 / tick) * tick; tm <= t1; tm += tick) {
       const xx = Math.round(xOf(tm)) + 0.5;
-      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillStyle = themeColor('--grid-line', 'rgba(255,255,255,0.06)');
       ctx.fillRect(xx, top, 1, gh);
-      ctx.fillStyle = '#9a9aa8';
+      ctx.fillStyle = themeColor('--canvas-text2', '#9a9aa8');
       ctx.fillText(formatTime(tm).replace(/\.\d+$/, ''), xx, top + gh + 3);
     }
     // 最大の1秒
@@ -289,7 +290,7 @@ export class DensityPanel {
     }
     // 再生位置
     const px = Math.round(xOf(this.ws.playback.time)) + 0.5;
-    ctx.fillStyle = '#ffe14a';
+    ctx.fillStyle = themeColor('--playhead', '#ffe14a');
     ctx.fillRect(px, top, 1, gh);
     // マウスの位置の値
     let hover = '';
@@ -298,7 +299,7 @@ export class DensityPanel {
       const time = t0 + ((c + 0.5) / gw) * (t1 - t0);
       const m = measureAtTime(t, time, branch);
       hover = `${formatTime(time)}${m ? `・小節 ${m.measureNo}` : ''}　${fmt1(cols[c])} 個/秒`;
-      ctx.fillStyle = 'rgba(255,255,255,0.4)';
+      ctx.fillStyle = themeColor('--grid-strong', 'rgba(255,255,255,0.4)');
       ctx.fillRect(this.padL + c, top, 1, gh);
     }
     if (this.hoverInfo.textContent !== hover) this.hoverInfo.textContent = hover;

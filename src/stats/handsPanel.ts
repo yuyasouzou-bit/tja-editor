@@ -237,13 +237,13 @@ export class HandsPanel {
     }
     // 再生位置
     const px = Math.round(xOf(this.ws.playback.time)) + 0.5;
-    ctx.fillStyle = '#ffe14a';
+    ctx.fillStyle = themeColor('--playhead', '#ffe14a');
     ctx.fillRect(px, top, 1, bottom - top);
     // マウスの位置の小節
     let hover = '';
     if (hoverM) {
       const m = hoverM;
-      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+      ctx.strokeStyle = themeColor('--grid-strong', 'rgba(255,255,255,0.7)');
       ctx.strokeRect(Math.round(xOf(m.start)) + 0.5, top + 0.5, Math.max(1, xOf(m.end) - xOf(m.start) - 1), bottom - top - 1);
       const r = donRatio(m);
       hover =

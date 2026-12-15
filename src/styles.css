@@ -1,9 +1,15 @@
-/* 画面全体の見た目（ダーク） */
+/*
+ * 画面全体の見た目。:root がダーク（いつもの見た目）。
+ * 設定の「見た目」で html に data-theme を付けると、下のテーマの色に変わる。
+ * キャンバスで描く色も、ここの変数を themeColor() で読んで使う。
+ */
 :root {
   --bg: #16171c;
   --bg2: #1e1f26;
   --bg3: #2a2b33;
   --line: #3a3b45;
+  --line2: #5a5b68;
+  --hover: #363743;
   --fg: #e4e4ea;
   --fg2: #a9a9b6;
   --accent: #f2492e;
@@ -11,14 +17,233 @@
   --ok: #4caf7a;
   --warn: #e8b13c;
   --err: #e5534b;
-  /* キャンバスで描く色（テーマで変わる） */
+  --link: #ff8a70;
+  --primary-bg: #8a2a1c;
+  --primary-line: #b3402c;
+  --primary-hover: #a8341f;
+  --tab-active-bg: #2f3039;
+  --toast-bg: #2b2d36;
+  --rec-bg: #4a1e22;
+  --diff-add-fg: #b8f0c8;
+  --diff-del-fg: #f5b8b8;
+  /* テキストエディタ */
+  --editor-bg: #191a20;
+  --editor-fg: #d6d6de;
+  --gutter-bg: #1d1e25;
+  --gutter-fg: #6c6d7a;
+  --active-line: #ffffff10;
+  --sel-bg: #3d5a8a;
+  --syn-key: #c792ea;
+  --syn-val: #e6e6e6;
+  --syn-punct: #888888;
+  --syn-cmd: #ff9e4f;
+  --syn-arg: #ffd479;
+  --syn-cmt: #6a9955;
+  --syn-n0: #5c5d68;
+  --syn-don: #ff5a3c;
+  --syn-ka: #4fc8e6;
+  --syn-balloon: #ff8f2e;
+  --syn-end: #c8a44a;
+  --syn-comma: #ffffff;
+  --syn-combo: #7fb3d5;
+  /* キャンバスで描く色 */
   --canvas-bg: #16171c;
+  --canvas-bg2: #1e1f26;
+  --canvas-text: #d8d8e0;
+  --canvas-text2: #9a9aa8;
   --grid-line: rgba(255, 255, 255, 0.08);
+  --grid-strong: rgba(255, 255, 255, 0.35);
+  --lane-a: #1b1c22;
+  --lane-b: #202128;
+  --lane-notes: #23242c;
+  --lane-branch: #1d1e25;
+  --lane-measure: rgba(255, 255, 255, 0.55);
+  --lane-beat: rgba(255, 255, 255, 0.16);
+  --lane-grid: rgba(255, 255, 255, 0.06);
+  --playhead: #ffe14a;
+  --cursor: #4fd6ff;
   --note-don: #f2492e;
   --note-ka: #43b9d4;
+  --note-roll: #f6c018;
+  --note-balloon: #f57f17;
+  /* 1 にすると、ノーツの面の外側を少し暗くする（プロセカ風） */
+  --note-shade: 0;
+  /* プレビュー */
+  --pv-bg: #15161b;
+  --pv-lane: #2a2b31;
+  --pv-lane-gogo: #4a1e22;
+  --pv-lane-edge: #3a3b42;
+  --pv-text: #d8d8e0;
+  --pv-judge: rgba(255, 255, 255, 0.55);
+  --roll: #f6c018;
   color-scheme: dark;
   font-family: system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'BIZ UDPGothic', 'Meiryo', sans-serif;
   font-size: 14px;
+}
+
+/* ライト（明るい画面） */
+:root[data-theme='light'] {
+  --bg: #f3f3f6;
+  --bg2: #e8e8ee;
+  --bg3: #ffffff;
+  --line: #c6c6d0;
+  --line2: #9a9aa8;
+  --hover: #e0e0e8;
+  --fg: #1d1d24;
+  --fg2: #5a5a68;
+  --accent: #e0381a;
+  --accent2: #1595b5;
+  --ok: #2e8f58;
+  --warn: #b7820f;
+  --err: #cc3b33;
+  --link: #c4442a;
+  --primary-bg: #e0533a;
+  --primary-line: #c4442a;
+  --primary-hover: #ea6750;
+  --tab-active-bg: #ffffff;
+  --toast-bg: #ffffff;
+  --rec-bg: #f6d4d0;
+  --diff-add-fg: #1d6b3a;
+  --diff-del-fg: #9b2a2a;
+  --editor-bg: #fbfbfd;
+  --editor-fg: #1d1d24;
+  --gutter-bg: #eeeef3;
+  --gutter-fg: #8a8a98;
+  --active-line: #0000000a;
+  --sel-bg: #bcd4ff;
+  --syn-key: #8a3fc4;
+  --syn-val: #222228;
+  --syn-punct: #8a8a8a;
+  --syn-cmd: #c45a00;
+  --syn-arg: #8f6400;
+  --syn-cmt: #3d7a2f;
+  --syn-n0: #b4b4c0;
+  --syn-don: #e0381a;
+  --syn-ka: #1592b2;
+  --syn-balloon: #d06400;
+  --syn-end: #8a6d1e;
+  --syn-comma: #000000;
+  --syn-combo: #2a6f9a;
+  --canvas-bg: #ffffff;
+  --canvas-bg2: #ececf2;
+  --canvas-text: #2a2a33;
+  --canvas-text2: #6a6a78;
+  --grid-line: rgba(0, 0, 0, 0.08);
+  --grid-strong: rgba(0, 0, 0, 0.35);
+  --lane-a: #f6f6f9;
+  --lane-b: #eeeef3;
+  --lane-notes: #e6e6ee;
+  --lane-branch: #efeff4;
+  --lane-measure: rgba(0, 0, 0, 0.5);
+  --lane-beat: rgba(0, 0, 0, 0.16);
+  --lane-grid: rgba(0, 0, 0, 0.06);
+  --playhead: #d99a00;
+  --cursor: #0b8fc0;
+  --note-don: #ee4426;
+  --note-ka: #2fb0d0;
+  --pv-bg: #e9e9ee;
+  --pv-lane: #3b3b42;
+  --pv-lane-gogo: #7a3a38;
+  --pv-lane-edge: #55555e;
+  --pv-text: #222228;
+  --roll: #d9a400;
+  color-scheme: light;
+}
+
+/*
+ * OpenTaiko風：ゲームの演奏画面のような、黒に近い背景と太いレーン。
+ * 色は OpenTaiko の画像から取らず、雰囲気を似せて決めたもの。
+ */
+:root[data-theme='opentaiko'] {
+  --bg: #121212;
+  --bg2: #1c1a18;
+  --bg3: #2a2724;
+  --line: #3d3832;
+  --line2: #6a6156;
+  --hover: #3a352f;
+  --fg: #f1ece4;
+  --fg2: #b3aa9d;
+  --accent: #f84828;
+  --accent2: #5ec4cc;
+  --link: #ff9a5a;
+  --primary-bg: #b8351a;
+  --primary-line: #e0532e;
+  --primary-hover: #d0401f;
+  --tab-active-bg: #34302b;
+  --toast-bg: #2a2724;
+  --editor-bg: #151413;
+  --editor-fg: #ece6dc;
+  --gutter-bg: #1b1917;
+  --gutter-fg: #776e63;
+  --canvas-bg: #121212;
+  --canvas-bg2: #1c1a18;
+  --lane-a: #191816;
+  --lane-b: #1f1d1a;
+  --lane-notes: #262320;
+  --lane-branch: #1c1a17;
+  --note-don: #f84828;
+  --note-ka: #5ec4cc;
+  --note-roll: #fcbf18;
+  --note-balloon: #fb8c12;
+  --pv-bg: #0d0d0d;
+  --pv-lane: #303030;
+  --pv-lane-gogo: #6a2414;
+  --pv-lane-edge: #5c5c5c;
+  --pv-judge: rgba(255, 255, 255, 0.75);
+  --syn-don: #ff5a38;
+  --syn-ka: #6fd0d8;
+}
+
+/*
+ * プロセカ風：紺色の背景に水色の差し色。
+ * ノーツはドン＝とても薄い水色、カッ＝あざやかな薄い黄色で、どちらも外側だけ少し暗い。
+ */
+:root[data-theme='proseka'] {
+  --bg: #10142a;
+  --bg2: #171d38;
+  --bg3: #222a4c;
+  --line: #34406a;
+  --line2: #56659a;
+  --hover: #2c3660;
+  --fg: #eef4ff;
+  --fg2: #a7b4d8;
+  --accent: #33ccbb;
+  --accent2: #33ccbb;
+  --link: #6ff0de;
+  --primary-bg: #1f8f84;
+  --primary-line: #33ccbb;
+  --primary-hover: #26a497;
+  --tab-active-bg: #28325a;
+  --toast-bg: #222a4c;
+  --rec-bg: #4a1f45;
+  --editor-bg: #0e1226;
+  --editor-fg: #e6edff;
+  --gutter-bg: #131833;
+  --gutter-fg: #66739e;
+  --sel-bg: #2d5a8a;
+  --syn-don: #9fe6f6;
+  --syn-ka: #fff07a;
+  --syn-combo: #9fe6f6;
+  --canvas-bg: #0e1226;
+  --canvas-bg2: #171d38;
+  --canvas-text: #e6edff;
+  --canvas-text2: #a7b4d8;
+  --lane-a: #121731;
+  --lane-b: #161c3a;
+  --lane-notes: #1b2244;
+  --lane-branch: #141a36;
+  --playhead: #ff7ac8;
+  --cursor: #33ccbb;
+  --note-don: #c6f2ff;
+  --note-ka: #fff27a;
+  --note-roll: #ffd84a;
+  --note-balloon: #ffb04a;
+  --note-shade: 1;
+  --pv-bg: #0b0e20;
+  --pv-lane: #1f2648;
+  --pv-lane-gogo: #46285e;
+  --pv-lane-edge: #3d4a80;
+  --pv-judge: rgba(198, 242, 255, 0.8);
 }
 
 * {
@@ -50,18 +275,18 @@ button {
   cursor: pointer;
 }
 button:hover:not(:disabled) {
-  background: #363743;
+  background: var(--hover);
 }
 button:disabled {
   opacity: 0.45;
   cursor: default;
 }
 button.primary {
-  background: #8a2a1c;
-  border-color: #b3402c;
+  background: var(--primary-bg);
+  border-color: var(--primary-line);
 }
 button.primary:hover:not(:disabled) {
-  background: #a8341f;
+  background: var(--primary-hover);
 }
 select {
   padding-right: 4px;
@@ -128,7 +353,7 @@ select {
 }
 .doctab.active {
   opacity: 1;
-  border-color: #5a5b68;
+  border-color: var(--line2);
 }
 .doctab button {
   border: none;
@@ -179,8 +404,8 @@ select {
   border-bottom: 1px solid var(--line);
 }
 .tabs-bar .tab.active {
-  background: #4a4b58;
-  border-color: #6a6b78;
+  background: var(--tab-active-bg);
+  border-color: var(--line2);
 }
 .tabs-bar .tab.split {
   margin-left: auto;
@@ -203,7 +428,7 @@ select {
   flex-direction: column;
   width: 100%;
   height: 100%;
-  background: #191a20;
+  background: var(--editor-bg);
 }
 .text-host {
   flex: 1;
@@ -211,33 +436,33 @@ select {
 }
 .text-host .cm-editor {
   height: 100%;
-  background: #191a20;
-  color: #d6d6de;
+  background: var(--editor-bg);
+  color: var(--editor-fg);
 }
 .text-host .cm-gutters {
-  background: #1d1e25;
-  color: #6c6d7a;
+  background: var(--gutter-bg);
+  color: var(--gutter-fg);
   border-right: 1px solid var(--line);
 }
 .text-host .cm-activeLine {
-  background: #ffffff0a;
+  background: var(--active-line);
 }
 .text-host .cm-activeLineGutter {
-  background: #ffffff10;
+  background: var(--active-line);
 }
 .text-host .cm-cursor {
-  border-left-color: #fff;
+  border-left-color: var(--fg);
 }
 .text-host .cm-selectionBackground,
 .text-host .cm-focused .cm-selectionBackground {
-  background: #3d5a8a !important;
+  background: var(--sel-bg) !important;
 }
 .text-host .cm-tooltip {
   background: var(--bg2);
   border: 1px solid var(--line);
 }
 .text-host .cm-tooltip-autocomplete ul li[aria-selected] {
-  background: #3d5a8a;
+  background: var(--sel-bg);
 }
 .text-host .cm-completionDetail {
   color: var(--fg2);
@@ -253,12 +478,12 @@ select {
 }
 .tja-gutter-measure .cm-gutterElement {
   padding: 0 4px 0 6px;
-  color: #e8b13c;
+  color: var(--warn);
   font-size: 12px;
 }
 .tja-gutter-combo .cm-gutterElement {
   padding: 0 6px 0 4px;
-  color: #7fb3d5;
+  color: var(--syn-combo);
   font-size: 12px;
   text-align: right;
 }
@@ -280,66 +505,66 @@ select {
 
 /* tja の色分け */
 .tja-hkey {
-  color: #c792ea;
+  color: var(--syn-key);
 }
 .tja-hval {
-  color: #e6e6e6;
+  color: var(--syn-val);
 }
 .tja-punct {
-  color: #888;
+  color: var(--syn-punct);
 }
 .tja-cmd {
-  color: #ff9e4f;
+  color: var(--syn-cmd);
   font-weight: bold;
 }
 .tja-arg {
-  color: #ffd479;
+  color: var(--syn-arg);
 }
 .tja-cmt {
-  color: #6a9955;
+  color: var(--syn-cmt);
   font-style: italic;
 }
 .tja-cmt * {
-  color: #6a9955 !important;
+  color: var(--syn-cmt) !important;
   font-weight: normal !important;
 }
 .tja-n0 {
-  color: #5c5d68;
+  color: var(--syn-n0);
 }
 .tja-n1 {
-  color: #ff5a3c;
+  color: var(--syn-don);
 }
 .tja-n2 {
-  color: #4fc8e6;
+  color: var(--syn-ka);
 }
 .tja-n3 {
-  color: #ff5a3c;
+  color: var(--syn-don);
   font-weight: bold;
-  background: #ff5a3c22;
+  background: color-mix(in srgb, var(--syn-don) 14%, transparent);
 }
 .tja-n4 {
-  color: #4fc8e6;
+  color: var(--syn-ka);
   font-weight: bold;
-  background: #4fc8e622;
+  background: color-mix(in srgb, var(--syn-ka) 14%, transparent);
 }
 .tja-n5 {
-  color: #f6c018;
+  color: var(--roll);
 }
 .tja-n7 {
-  color: #ff8f2e;
+  color: var(--syn-balloon);
 }
 .tja-n8 {
-  color: #c8a44a;
+  color: var(--syn-end);
 }
 .tja-nx {
-  color: #c792ea;
+  color: var(--syn-key);
 }
 .tja-comma {
-  color: #ffffff;
+  color: var(--syn-comma);
   font-weight: bold;
 }
 .tja-bad {
-  text-decoration: underline wavy #e5534b;
+  text-decoration: underline wavy var(--err);
 }
 .tja-playhead {
   background: #f2f2f2;
@@ -359,7 +584,7 @@ select {
   touch-action: none;
 }
 .preview-panel:focus-visible {
-  box-shadow: inset 0 0 0 2px #43b9d466;
+  box-shadow: inset 0 0 0 2px var(--accent2)66;
 }
 .preview-panel canvas {
   display: block;
@@ -374,7 +599,7 @@ select {
   outline: none;
 }
 .lane-panel:focus-visible .lane-canvas {
-  box-shadow: inset 0 0 0 2px #43b9d466;
+  box-shadow: inset 0 0 0 2px var(--accent2)66;
 }
 .lane-toolbar {
   display: flex;
@@ -391,9 +616,9 @@ select {
   font-size: 12px;
 }
 .lane-toolbar button.on {
-  background: #43b9d4;
+  background: var(--accent2);
   color: #000;
-  border-color: #43b9d4;
+  border-color: var(--accent2);
 }
 .lane-grid {
   margin-left: 8px;
@@ -446,7 +671,7 @@ select {
   top: 45%;
   left: 50%;
   transform: translate(-50%, -50%);
-  background: #1e1f26ee;
+  background: color-mix(in srgb, var(--bg2) 93%, transparent);
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 20px 28px;
@@ -465,7 +690,7 @@ select {
 .dropzone {
   position: absolute;
   inset: 8px;
-  border: 3px dashed #43b9d4;
+  border: 3px dashed var(--accent2);
   border-radius: 14px;
   background: #0a1a20cc;
   display: flex;
@@ -488,7 +713,7 @@ select {
   pointer-events: none;
 }
 .toast {
-  background: #2b2d36;
+  background: var(--toast-bg);
   border: 1px solid var(--line);
   border-left: 4px solid var(--ok);
   border-radius: 6px;
@@ -598,9 +823,18 @@ ul.restore small {
   --dv-background-color: var(--bg);
   --dv-group-view-background-color: var(--bg);
   --dv-tabs-and-actions-container-background-color: var(--bg2);
-  --dv-activegroup-visiblepanel-tab-background-color: #2f3039;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--tab-active-bg);
   --dv-separator-border: var(--line);
   --dv-paneview-header-border-color: var(--line);
+  --dv-activegroup-visiblepanel-tab-color: var(--fg);
+  --dv-activegroup-hiddenpanel-tab-color: var(--fg2);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--fg2);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--fg2);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg2);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--bg2);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--bg2);
+  --dv-tab-divider-color: var(--line);
+  --dv-color: var(--fg);
 }
 
 /* ウィンドウは閉じられないようにする（消えると戻し方が分かりにくいため） */
@@ -663,7 +897,7 @@ dialog.settings .sound-name {
   background: none;
   border: none;
   padding: 0;
-  color: #ff8a70;
+  color: var(--link);
   text-decoration: underline;
   cursor: pointer;
   font-size: 12px;
@@ -712,23 +946,23 @@ dialog.settings .sound-name {
   background: var(--bg3);
 }
 .density-table tbody tr.on {
-  background: #43b9d42a;
+  background: var(--accent2)2a;
 }
 
 /* 録音中 */
 .lane-panel.recording .lane-toolbar {
-  background: #4a1e22;
+  background: var(--rec-bg);
 }
 
 .toolbar button.on {
-  background: #43b9d4;
+  background: var(--accent2);
   color: #000;
-  border-color: #43b9d4;
+  border-color: var(--accent2);
 }
 .toolbar button.rec {
-  background: #e5534b;
+  background: var(--err);
   color: #fff;
-  border-color: #e5534b;
+  border-color: var(--err);
 }
 dialog.settings h3 {
   margin: 16px 0 6px;
@@ -751,7 +985,7 @@ dialog.settings table.keymap button {
   padding: 1px 6px;
 }
 dialog.settings table.keymap button.capturing {
-  background: #e8b13c;
+  background: var(--warn);
   color: #000;
 }
 dialog.settings .buttons.left {
@@ -851,8 +1085,8 @@ dialog.settings .buttons.left {
   margin-left: 8px;
 }
 .lane-branch .branch-btn.on {
-  background: #f6c018;
-  border-color: #f6c018;
+  background: var(--roll);
+  border-color: var(--roll);
   color: #000;
 }
 .rhythm-pop {
@@ -936,11 +1170,11 @@ dialog.settings .buttons.left {
 }
 .diff-line.add {
   background: rgba(80, 200, 120, 0.16);
-  color: #b8f0c8;
+  color: var(--diff-add-fg);
 }
 .diff-line.del {
   background: rgba(240, 90, 90, 0.16);
-  color: #f5b8b8;
+  color: var(--diff-del-fg);
 }
 .songs-bar {
   flex-wrap: wrap;

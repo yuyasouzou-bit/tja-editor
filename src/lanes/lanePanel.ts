@@ -46,6 +46,7 @@ import {
 import { bpmPointAt, ScrollMode } from '../core/timing';
 import type { Complex } from '../core/numbers';
 import type { ParsedTja } from '../core/parser';
+import { themeColor } from '../ui/themeColors';
 
 type FormField =
   | { kind: 'text'; key: string; label: string; value: string }
@@ -93,28 +94,67 @@ const laneOfEvent = (e: TimedEvent): LaneId => LANE_OF[e.type] ?? 'gimmick';
 
 const LW = 64; // 左の見出しの幅
 
+/** 色。多くはテーマ（styles.css の変数）で変わる */
 const COL = {
-  bg: '#16171c',
-  head: '#1e1f26',
-  laneA: '#1b1c22',
-  laneB: '#202128',
-  notesBg: '#23242c',
-  measure: 'rgba(255,255,255,0.55)',
-  beat: 'rgba(255,255,255,0.16)',
-  grid: 'rgba(255,255,255,0.06)',
-  text: '#d8d8e0',
-  text2: '#9a9aa8',
-  don: '#f2492e',
-  ka: '#43b9d4',
-  roll: '#f6c018',
-  balloon: '#f57f17',
-  other: '#9a9aa8',
-  cursor: '#4fd6ff',
-  playhead: '#ffe14a',
+  get bg() {
+    return themeColor('--canvas-bg', '#16171c');
+  },
+  get head() {
+    return themeColor('--canvas-bg2', '#1e1f26');
+  },
+  get laneA() {
+    return themeColor('--lane-a', '#1b1c22');
+  },
+  get laneB() {
+    return themeColor('--lane-b', '#202128');
+  },
+  get notesBg() {
+    return themeColor('--lane-notes', '#23242c');
+  },
+  get measure() {
+    return themeColor('--lane-measure', 'rgba(255,255,255,0.55)');
+  },
+  get beat() {
+    return themeColor('--lane-beat', 'rgba(255,255,255,0.16)');
+  },
+  get grid() {
+    return themeColor('--lane-grid', 'rgba(255,255,255,0.06)');
+  },
+  get text() {
+    return themeColor('--canvas-text', '#d8d8e0');
+  },
+  get text2() {
+    return themeColor('--canvas-text2', '#9a9aa8');
+  },
+  get don() {
+    return themeColor('--note-don', '#f2492e');
+  },
+  get ka() {
+    return themeColor('--note-ka', '#43b9d4');
+  },
+  get roll() {
+    return themeColor('--note-roll', '#f6c018');
+  },
+  get balloon() {
+    return themeColor('--note-balloon', '#f57f17');
+  },
+  get other() {
+    return themeColor('--canvas-text2', '#9a9aa8');
+  },
+  get cursor() {
+    return themeColor('--cursor', '#4fd6ff');
+  },
+  get playhead() {
+    return themeColor('--playhead', '#ffe14a');
+  },
   sel: 'rgba(79,214,255,0.16)',
   gogo: 'rgba(242,120,46,0.55)',
-  barOff: 'rgba(255,255,255,0.10)',
-  branchBg: '#1d1e25',
+  get barOff() {
+    return themeColor('--grid-line', 'rgba(255,255,255,0.10)');
+  },
+  get branchBg() {
+    return themeColor('--lane-branch', '#1d1e25');
+  },
   branchBand: 'rgba(246,192,24,0.06)',
   branchLine: 'rgba(246,192,24,0.8)',
 };
@@ -600,7 +640,7 @@ export class LanePanel {
       ctx.fillStyle = r.id === 'notes' ? COL.text : COL.text2;
       if (r.id === 'notes' && r.branch !== undefined) ctx.fillStyle = COL.playhead;
       ctx.fillText(r.label, 6, r.y + r.h / 2);
-      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillStyle = COL.grid;
       ctx.fillRect(0, r.y + r.h - 1, this.w, 1);
     }
     if (!cur) {
@@ -1017,7 +1057,7 @@ export class LanePanel {
       const y1 = mid - mn * amp;
       ctx.fillRect(x, y0, 1, Math.max(1, y1 - y0));
     }
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillStyle = COL.barOff;
     ctx.fillRect(LW, mid, this.w - LW, 1);
     if (this.ws.settings.laneOnsets) this.drawOnsets(t, buf, r);
   }
