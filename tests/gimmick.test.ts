@@ -12,6 +12,8 @@ import { buildLaneEdits, type LaneChange } from '../src/lanes/ops';
 import { scrollOffset } from '../src/preview/position';
 import {
   alternateScroll,
+  clearGimmicks,
+  clearGimmicksOfNotes,
   ease,
   GimmickError,
   hispeedSection,
@@ -238,5 +240,84 @@ describe('スクロール速度グラフ', () => {
     expect(s.points.map((p) => p.scroll)).toEqual([2, 2, 2, 2, 3, 3]);
     expect(s.min).toBe(60);
     expect(s.max).toBe(240);
+  });
+});
+
+describe('ギミックの解除（元に戻す）', () => {
+  const P = (tm: number, n = 0, d = 1) => ({ tm, pos: frac(n, d) });
+
+  it('ノーツごとの SCROLL を入れた後、同じノーツを選んで解除すると元の譜面に戻る', () => {
+    const text = T('1111,', '1111,');
+    const s = setup(text);
+    const out = applyChange(text, perNoteScroll(s.model, s.parsed, s.lines, idxOf(s.model, [0, 1, 4], [0, 2, 4]), () => ({ re: 2, im: 0 })));
+    expect(out).not.toBe(text);
+    const s2 = setup(out);
+    const r = clearGimmicksOfNotes(s2.model, s2.parsed, s2.lines, idxOf(s2.model, [0, 1, 4], [0, 2, 4]), false);
+    expect(applyChange(out, r.change)).toBe(text);
+    expect(r.restored).toEqual([]);
+  });
+
+  it('カーブを入れた範囲を解除すると元に戻る（範囲の終わりの戻す #SCROLL も消える）', () => {
+    const text = T('#SCROLL 1.5', '1111,', '1111,', '1111,');
+    const s = setup(text);
+    const out = applyChange(text, scrollCurve(s.model, s.parsed, s.lines, P(1), P(2), { from: { re: 0.5, im: 0 }, to: { re: 3, im: 0 }, ease: 'in', step: 'notes', restore: true }));
+    const s2 = setup(out);
+    const r = clearGimmicks(s2.model, s2.parsed, s2.lines, P(1), P(2), false);
+    const back = applyChange(out, r.change);
+    expect(back).toBe(text);
+    expect(notesOf(back).map((n) => n.s)).toEqual(Array(12).fill('1.5'));
+  });
+
+  it('範囲の後ろの速さは変えない（必要なら範囲の終わりに元の SCROLL を入れ直す）', () => {
+    const text = T('1111,', '#SCROLL 2', '1111,', '1111,');
+    const s = setup(text);
+    const r = clearGimmicks(s.model, s.parsed, s.lines, P(1), P(1, 1, 2), false);
+    expect(r.restored).toEqual(['#SCROLL 2']);
+    const out = applyChange(text, r.change);
+    expect(notesOf(out).map((n) => n.s)).toEqual(['1', '1', '1', '1', '1', '1', '2', '2', '2', '2', '2', '2']);
+    expect(notesOf(out).map((n) => n.time)).toEqual(notesOf(text).map((n) => n.time));
+  });
+
+  it('範囲の終わりに別の値の #SCROLL があれば、それはそのまま', () => {
+    const text = T('#SCROLL 2', '1111,', '#SCROLL 3', '1111,');
+    const s = setup(text);
+    const r = clearGimmicks(s.model, s.parsed, s.lines, P(0), P(1), false);
+    expect(applyChange(text, r.change)).toBe(T('1111,', '#SCROLL 3', '1111,'));
+  });
+
+  it('まとめて解除：停止のひな形を消す。後ろの流れ方（HB）は保つ', () => {
+    const text = T('1111,', '0000,', '1111,');
+    const s = setup(text);
+    const out = applyChange(text, hispeedSection(s.model, P(1), P(2), 0).change);
+    const s2 = setup(out);
+    // SCROLL だけの解除では消すものがない
+    expect(() => clearGimmicks(s2.model, s2.parsed, s2.lines, P(1), P(2), false)).toThrow(GimmickError);
+    const r = clearGimmicks(s2.model, s2.parsed, s2.lines, P(1), P(2), true);
+    expect(r.restored).toEqual(['#HBSCROLL']);
+    const back = applyChange(out, r.change);
+    expect(back).toBe(T('1111,', '0000,', '#HBSCROLL', '1111,'));
+    const t = setup(back).t;
+    expect(t.notes.filter((n) => n.textMeasure < 2).every((n) => n.mode === ScrollMode.Normal)).toBe(true);
+    expect(t.notes.filter((n) => n.textMeasure === 2).every((n) => n.mode === ScrollMode.HB)).toBe(true);
+  });
+
+  it('まとめて解除：範囲が後ろまで全部なら HBSCROLL も残らない', () => {
+    const text = T('1111,', '#HBSCROLL', '#HISPEED 0', '0000,', '#HISPEED 1', '1111,');
+    const s = setup(text);
+    const r = clearGimmicks(s.model, s.parsed, s.lines, P(1), null, true);
+    expect(applyChange(text, r.change)).toBe(T('1111,', '0000,', '1111,'));
+  });
+
+  it('分けた行はつなげ直す。ほかの命令やコメントのある所はそのまま', () => {
+    const text = T('1', '#SCROLL 2', '1', '#BPMCHANGE 200', '1', '#SCROLL 3 // メモ', '1,', '1111,');
+    const s = setup(text);
+    const r = clearGimmicks(s.model, s.parsed, s.lines, P(0), null, false);
+    expect(applyChange(text, r.change)).toBe(T('11', '#BPMCHANGE 200', '1', '// メモ', '1,', '1111,'));
+  });
+
+  it('範囲に #SCROLL がないとエラー', () => {
+    const text = T('1111,', '1111,');
+    const s = setup(text);
+    expect(() => clearGimmicks(s.model, s.parsed, s.lines, P(0), P(1), false)).toThrow(/SCROLL/);
   });
 });

@@ -27,6 +27,8 @@ import {
   EASE_LABELS,
   GimmickError,
   alternateScroll,
+  clearGimmicks,
+  clearGimmicksOfNotes,
   eventPos,
   hispeedSection,
   keepVisualSpeed,
@@ -1939,6 +1941,9 @@ export class LanePanel {
     item('逆走（選んだノーツ）', '選んだノーツを反対側から流す（SCROLL をマイナスにする）', () => this.gSimple('reverse'));
     item('下から来る（選んだノーツ）', '選んだノーツを下から来るようにする（SCROLL を 0+□i にする。OpenTaiko の向き）', () => this.gSimple('below'));
     item('上から来る（選んだノーツ）', '選んだノーツを上から来るようにする（SCROLL を 0-□i にする。OpenTaiko の向き）', () => this.gSimple('above'));
+    head('解除（元に戻す）');
+    item('SCROLL を解除（範囲・選んだノーツ）', '選んだ範囲（なければ選んだノーツ）の #SCROLL を消して、範囲の前の速さに戻す。範囲の後ろの速さは変えません', () => this.gClear(false));
+    item('ギミックをまとめて解除（範囲・選んだノーツ）', '#SCROLL に加えて #HISPEED・#HBSCROLL・#BMSCROLL・#NMSCROLL も消す（停止や途中の速さ変更も戻す）。範囲の後ろの流れ方は変えません', () => this.gClear(true));
     box.append(list);
     box.addEventListener('pointerdown', (e) => e.stopPropagation());
     box.addEventListener('keydown', (e) => {
@@ -2162,6 +2167,23 @@ export class LanePanel {
     if (addedHb) notes.push('#HBSCROLL を入れたので、ここから後ろは HB スクロールで流れます');
     if (k === 0 && notesInside > 0) notes.push(`止める範囲の中にノーツが ${notesInside} 個あり、止まっている間は判定枠に重なって見えます`);
     if (notes.length) this.ws.toast(notes.join('。') + '。', 'warn');
+  }
+
+  private gClear(all: boolean) {
+    const cur = this.current();
+    if (!cur) return;
+    const useRange = !!this.range && cur.model.cmp(this.range.a, this.range.b) < 0;
+    if (!useRange && !this.gTargets(cur.model).length) return this.ws.toast('先にレーンで範囲かノーツを選んでください（ドラッグか Shift+←→）', 'warn');
+    let res: { removed: number; restored: string[] } | null = null;
+    const ok = this.gRun((m, lines, parsed) => {
+      const r = useRange && this.range ? clearGimmicks(m, parsed, lines, this.range.a, this.range.b, all) : clearGimmicksOfNotes(m, parsed, lines, this.gTargets(m), all);
+      res = r;
+      return r.change;
+    }, all ? 'スクロールのギミックを解除しました' : 'SCROLL を解除して、元の速さに戻しました');
+    if (!ok || !res) return;
+    const { removed, restored } = res as { removed: number; restored: string[] };
+    const msg = `命令を ${removed} 個消しました` + (restored.length ? `。後ろの流れ方を変えないように、範囲の終わりに ${restored.join('・')} を入れました` : '');
+    this.ws.toast(msg);
   }
 
   private gSimple(kind: 'reverse' | 'below' | 'above') {

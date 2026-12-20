@@ -16,7 +16,8 @@ import { frac, ZERO } from '../core/frac';
 import { NoteKind } from '../core/notes';
 import { parseScrollArg, type Complex } from '../core/numbers';
 import { bpmPointAt, ScrollMode, type TimedEvent, type TimedEventType, type TimedNote } from '../core/timing';
-import { deleteCommandLine } from '../core/edit';
+import { deleteCommandLine, type TextEdit } from '../core/edit';
+import { lexLine } from '../core/lexer';
 import { notePos, type LaneModel, type Pos } from '../lanes/model';
 import type { LaneChange } from '../lanes/ops';
 
@@ -374,4 +375,116 @@ export function verticalScroll(model: LaneModel, parsed: ParsedTja, lines: reado
     const mag = Math.hypot(n.scrollRe, n.scrollIm) || 1;
     return { re: 0, im: from === 'below' ? mag : -mag };
   });
+}
+
+// ---------------------------------------------------------------- 解除（元に戻す）
+
+const MODE_TYPES: TimedEventType[] = ['hbscroll', 'bmscroll', 'nmscroll'];
+const MODE_TEXT: Record<ScrollMode, string> = { [ScrollMode.Normal]: '#NMSCROLL', [ScrollMode.HB]: '#HBSCROLL', [ScrollMode.BM]: '#BMSCROLL' };
+const modeOf = (t: TimedEventType) => (t === 'hbscroll' ? ScrollMode.HB : t === 'bmscroll' ? ScrollMode.BM : ScrollMode.Normal);
+
+export interface ClearResult {
+  change: LaneChange;
+  /** 消した命令の数（範囲の終わりで要らなくなった命令も含む） */
+  removed: number;
+  /** 範囲の後ろの流れ方を変えないように、範囲の終わりに入れた命令 */
+  restored: string[];
+}
+
+/**
+ * 範囲 [a, b) のスクロールのギミックを消して、範囲の前の流れ方に戻す（b = null なら譜面の終わりまで）。
+ * all = false なら #SCROLL だけ、true なら #HISPEED・#HBSCROLL・#BMSCROLL・#NMSCROLL も消す。
+ * 範囲の後ろは今までと同じに流れるように、b で元の値を入れ直す（もう同じ値になる b ちょうどの命令は消す）。
+ */
+export function clearGimmicks(model: LaneModel, parsed: ParsedTja, lines: readonly string[], a: Pos, b: Pos | null, all: boolean): ClearResult {
+  if (b && model.cmp(a, b) >= 0) throw new GimmickError('範囲を選んでください（Shift+←→ かドラッグ）');
+  checkSameBranchKind(model, a, b ?? (model.measures.length ? { tm: model.measures[model.measures.length - 1].tm, pos: ZERO } : a));
+  const types: TimedEventType[] = all ? ['scroll', 'hispeed', ...MODE_TYPES] : ['scroll'];
+  const inside = model.events.filter((e) => {
+    if (!types.includes(e.type)) return false;
+    const p = eventPos(e);
+    return model.cmp(p, a) >= 0 && (!b || model.cmp(p, b) < 0);
+  });
+  if (inside.length === 0) {
+    throw new GimmickError(all ? '範囲の中にスクロールのギミック（#SCROLL・#HISPEED・#HBSCROLL など）がありません' : '範囲の中に #SCROLL がありません');
+  }
+  const del = new Set(inside.map((e) => e.line));
+  const commands: { p: Pos; text: string }[] = [];
+  const restored: string[] = [];
+  if (b) {
+    const atB = (ts: TimedEventType[]) => model.events.filter((e) => ts.includes(e.type) && model.cmp(eventPos(e), b) === 0).sort((x, y) => x.line - y.line);
+    /** b ちょうどの命令：最後のものが新しい値と同じなら全部要らない。命令がなく値が変わるなら入れ直す */
+    const fix = (ts: TimedEventType[], same: (e: TimedEvent) => boolean, changed: boolean, text: string) => {
+      const evs = atB(ts);
+      if (evs.length) {
+        if (same(evs[evs.length - 1])) evs.forEach((e) => del.add(e.line));
+      } else if (changed) {
+        commands.push({ p: b, text });
+        restored.push(text);
+      }
+    };
+    if (all) {
+      const before = modeAt(model, a);
+      const old = modeAt(model, b);
+      fix(MODE_TYPES, (e) => modeOf(e.type) === before.mode, before.mode !== old.mode, MODE_TEXT[old.mode]);
+      fix(['hispeed'], (e) => sameScroll({ re: e.value, im: e.valueIm }, before.hs), !sameScroll(before.hs, old.hs), `#HISPEED ${scrollText(old.hs)}`);
+    }
+    const sBefore = scrollAt(model, parsed, a);
+    const sOld = scrollAt(model, parsed, b);
+    fix(['scroll'], (e) => sameScroll({ re: e.value, im: e.valueIm }, sBefore), !sameScroll(sBefore, sOld), `#SCROLL ${scrollText(sOld)}`);
+  }
+  const tmOf = new Map(model.events.map((e) => [e.line, e.textMeasure]));
+  const busy = new Set(commands.map((c) => c.p.tm));
+  const lineEdits = joinOrDelete(lines, [...del].sort((x, y) => x - y), (l) => !busy.has(tmOf.get(l) ?? -1));
+  return { change: { commands, lineEdits }, removed: del.size, restored };
+}
+
+/** ノーツだけの行（小節の途中の切れ端）か */
+const isNoteFragment = (raw: string | undefined) => raw !== undefined && /^\s*[0-9A-Za-z]+,?\s*$/.test(raw);
+
+/**
+ * 命令の行を消す。ギミックのツールが小節の途中に命令を入れて行を分けた所は、
+ * 命令を消したあと前後のノーツの行を1行につなげ直す（"1" "#SCROLL 2" "1," → "11,"）。
+ * canJoin(line) が false の行の並びや、コメントのある行はつながない。
+ */
+function joinOrDelete(lines: readonly string[], sorted: number[], canJoin: (line: number) => boolean): TextEdit[] {
+  const edits: TextEdit[] = [];
+  for (let i = 0; i < sorted.length; ) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+    const run = sorted.slice(i, j + 1);
+    const prev = run[0] - 1;
+    const next = run[run.length - 1] + 1;
+    const plain = run.every((l) => lexLine(lines[l]).commentStart < 0 && canJoin(l));
+    const prevRaw = lines[prev];
+    if (plain && isNoteFragment(prevRaw) && !prevRaw.trim().endsWith(',') && isNoteFragment(lines[next])) {
+      const end = prevRaw.trimEnd().length;
+      let to = prevRaw.length + 1;
+      for (const l of run) to += lines[l].length + 1;
+      to += lines[next].length - lines[next].trimStart().length;
+      edits.push({ line: prev, from: end, to, insert: '' });
+    } else edits.push(...run.map((l) => deleteCommandLine(lines, l)));
+    i = j + 1;
+  }
+  return edits;
+}
+
+/**
+ * 選んだノーツのギミックを解除する。最初のノーツから、最後のノーツの次の位置（次のノーツか小節の頭）の手前までを消す。
+ * ギミックのツールは最後のノーツの次の位置で元に戻す #SCROLL を入れるので、それも要らなくなれば消える。
+ */
+export function clearGimmicksOfNotes(model: LaneModel, parsed: ParsedTja, lines: readonly string[], targets: number[], all: boolean): ClearResult {
+  const rev = new Map<number, number>();
+  model.noteIdx.forEach((ti, mi) => rev.set(ti, mi));
+  const withEnds = [...targets];
+  for (const i of targets) {
+    const n = model.notes[i];
+    const j = n && n.endIdx >= 0 ? rev.get(n.endIdx) : undefined;
+    if (j !== undefined) withEnds.push(j);
+  }
+  const idx = sortByPos(model, withEnds);
+  if (idx.length === 0) throw new GimmickError('範囲かノーツを選んでください（クリック・ドラッグ・Shift+←→）');
+  const A = notePos(model.notes[idx[0]]);
+  const last = notePos(model.notes[idx[idx.length - 1]]);
+  return clearGimmicks(model, parsed, lines, A, nextStop(model, last), all);
 }
