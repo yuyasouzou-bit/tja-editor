@@ -2034,7 +2034,7 @@ export class LanePanel {
       [
         { kind: 'select', key: 'unit', label: '切り替える単位', value: this.altUnit, options: ALTERNATE_UNIT_LABELS },
         { kind: 'info', key: 'out', text: '' },
-        { kind: 'text', key: 'v', label: '2つ目からの SCROLL', value: scrollText({ re: base.re * 2, im: base.im * 2 }) },
+        { kind: 'text', key: 'v', label: '交互に入れる SCROLL', value: scrollText({ re: base.re * 2, im: base.im * 2 }) },
       ],
       '入れる',
       x,
