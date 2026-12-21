@@ -75,6 +75,42 @@ describe('ノーツごとの SCROLL（二重スクロール）', () => {
     expect(out.match(/#SCROLL/g)!.length).toBe(8);
   });
 
+  it('1/4小節ごと：区切りの中のノーツはまとめて同じ値、区切りごとに交互', () => {
+    const text = T('1111111111111111,', '11111111,');
+    const { model, parsed, lines } = setup(text);
+    const all = model.notes.map((_, i) => i);
+    const out = applyChange(text, alternateScroll(model, parsed, lines, all, { re: 2, im: 0 }, 4));
+    const s = notesOf(out).map((n) => n.s);
+    expect(s).toEqual([
+      ...['1', '1', '1', '1', '2', '2', '2', '2', '1', '1', '1', '1', '2', '2', '2', '2'],
+      ...['1', '1', '2', '2', '1', '1', '2', '2'],
+    ]);
+    expect(notesOf(out).map((n) => n.time)).toEqual(notesOf(text).map((n) => n.time));
+  });
+
+  it('1小節ごと：小節ごとに交互。ノーツのない区切りも1つと数える', () => {
+    const text = T('1111,', '0000,', '1111,', '1111,');
+    const { model, parsed, lines } = setup(text);
+    const all = model.notes.map((_, i) => i);
+    const out = applyChange(text, alternateScroll(model, parsed, lines, all, { re: 3, im: 0 }, 1));
+    expect(notesOf(out).map((n) => n.s)).toEqual(['1', '1', '1', '1', '1', '1', '1', '1', '3', '3', '3', '3']);
+  });
+
+  it('1/2小節ごと：途中から選んでも、最初のノーツの区切りはそのまま', () => {
+    const text = T('1111,', '1111,');
+    const { model, parsed, lines } = setup(text);
+    const out = applyChange(text, alternateScroll(model, parsed, lines, idxOf(model, [0, 1, 4], [0, 2, 4], [0, 3, 4], [1, 0, 4], [1, 2, 4]), { re: 2, im: 0 }, 2));
+    expect(notesOf(out).map((n) => n.s)).toEqual(['1', '1', '2', '2', '1', '1', '2', '1']);
+  });
+
+  it('#MEASURE が違う小節でも、小節を同じ数に分けて数える', () => {
+    const text = T('#MEASURE 3/4', '111111,', '#MEASURE 4/4', '11111111,');
+    const { model, parsed, lines } = setup(text);
+    const all = model.notes.map((_, i) => i);
+    const out = applyChange(text, alternateScroll(model, parsed, lines, all, { re: 2, im: 0 }, 2));
+    expect(notesOf(out).map((n) => n.s)).toEqual(['1', '1', '1', '2', '2', '2', '1', '1', '1', '1', '2', '2', '2', '2']);
+  });
+
   it('見た目で確かめる：同じ時刻に判定枠に来るが、速いノーツは遠くにいる', () => {
     const text = T('1111,');
     const { model, parsed, lines } = setup(text);

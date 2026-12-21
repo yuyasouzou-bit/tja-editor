@@ -27,6 +27,8 @@ import {
   EASE_LABELS,
   GimmickError,
   alternateScroll,
+  ALTERNATE_UNIT_LABELS,
+  type AlternateUnit,
   clearGimmicks,
   clearGimmicksOfNotes,
   eventPos,
@@ -206,6 +208,8 @@ export class LanePanel {
   private selection = new Set<string>();
   /** 範囲（Shift+←→ やドラッグで作る） */
   private range: { a: Pos; b: Pos } | null = null;
+  /** 二重スクロールで前に選んだ切り替えの単位 */
+  private altUnit = 'notes';
   private rangeAnchor: Pos | null = null;
   /** 選んだ命令（行番号） */
   private selEvent: number | null = null;
@@ -1929,7 +1933,7 @@ export class LanePanel {
     };
     head('スクロールの速さ（選んだノーツ）');
     item('選んだノーツの SCROLL を変える…', '選んだノーツだけ SCROLL を変えて、後ろは元に戻す（#SCROLL を自動で入れます）', () => void this.gPerNote(x));
-    item('二重スクロール（1つおき）…', '選んだノーツの2つ目から1つおきに、別の SCROLL にする', () => void this.gAlternate(x));
+    item('二重スクロール（1つおき）…', '選んだノーツを、ノーツ1つごと、または1小節・1/2・1/4・1/8・1/16小節ごとに交互に別の SCROLL にする', () => void this.gAlternate(x));
     head('スクロールのカーブ（選んだ範囲）');
     item('少しずつ変える…', '範囲の始めから終わりまで、SCROLL を少しずつ変える（例：0.5 → 2.0）', () => void this.gCurve(x));
     head('見た目の速さ');
@@ -2028,16 +2032,26 @@ export class LanePanel {
     const v = await this.openForm(
       '二重スクロール（1つおき）',
       [
-        { kind: 'info', text: `1つ目・3つ目…はそのまま（いま ${scrollText(base)}）。2つ目・4つ目…を下の値にします。` },
+        { kind: 'select', key: 'unit', label: '切り替える単位', value: this.altUnit, options: ALTERNATE_UNIT_LABELS },
+        { kind: 'info', key: 'out', text: '' },
         { kind: 'text', key: 'v', label: '2つ目からの SCROLL', value: scrollText({ re: base.re * 2, im: base.im * 2 }) },
       ],
       '入れる',
       x,
+      (vals) => {
+        const now = `いま ${scrollText(base)}`;
+        if (vals.unit === 'notes') return `ノーツの1つ目・3つ目…はそのまま（${now}）。2つ目・4つ目…を下の値にします。`;
+        const label = ALTERNATE_UNIT_LABELS.find(([k]) => k === vals.unit)?.[1] ?? '';
+        return `${label}に区切り、最初のノーツがある区切りはそのまま（${now}）。次の区切りの中のノーツは全部下の値、その次はそのまま…と交互にします。ノーツのない区切りも1つと数えます。`;
+      },
     );
     if (!v) return;
     const s = readScroll(v.v);
     if (!s) return this.ws.toast('SCROLL の数が読めません', 'warn');
-    this.gRun((m, lines, parsed) => alternateScroll(m, parsed, lines, this.gTargets(m), s), `1つおきに SCROLL ${scrollText(s)} を入れました`);
+    this.altUnit = v.unit;
+    const unit: AlternateUnit = v.unit === 'notes' ? 'notes' : Number(v.unit);
+    const label = ALTERNATE_UNIT_LABELS.find(([k]) => k === v.unit)?.[1] ?? '';
+    this.gRun((m, lines, parsed) => alternateScroll(m, parsed, lines, this.gTargets(m), s, unit), `${label}に交互に SCROLL ${scrollText(s)} を入れました`);
   }
 
   private async gCurve(x: number) {

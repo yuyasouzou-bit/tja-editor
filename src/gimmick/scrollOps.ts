@@ -227,9 +227,52 @@ export function perNoteScroll(
   return planToChange(model, parsed, lines, { clearFrom: A, clearTo: B, clearToIncl: true, sets, restore });
 }
 
-/** 1つおきに SCROLL を変える（1つ目はそのまま、2つ目から1つおき） */
-export function alternateScroll(model: LaneModel, parsed: ParsedTja, lines: readonly string[], targets: number[], v: Complex): LaneChange {
-  return perNoteScroll(model, parsed, lines, targets, (_n, k) => (k % 2 === 1 ? v : null));
+/** 二重スクロールの切り替えの単位：'notes' = ノーツ1つごと、数 g = 1/g 小節ごと（1 = 1小節ごと） */
+export type AlternateUnit = 'notes' | number;
+
+export const ALTERNATE_UNIT_LABELS: [string, string][] = [
+  ['notes', 'ノーツ1つごと'],
+  ['1', '1小節ごと'],
+  ['2', '1/2小節ごと'],
+  ['4', '1/4小節ごと'],
+  ['8', '1/8小節ごと'],
+  ['16', '1/16小節ごと'],
+  ['32', '1/32小節ごと'],
+];
+
+/**
+ * 位置 p が、小節を g 個に分けた区切りの、譜面の頭から何番目の区切りにあるか。
+ * 小節の長さ（#MEASURE）に関係なく、1小節をいつも g 個に分けて数える（小節換算）。
+ */
+export function blockIndex(model: LaneModel, p: Pos, g: number): number {
+  const m = model.byTm.get(p.tm);
+  const order = m?.order ?? 0;
+  const k = Math.floor((p.pos.n * g) / p.pos.d + 1e-9);
+  return order * g + Math.min(g - 1, Math.max(0, k));
+}
+
+/**
+ * 1つおきに SCROLL を変える（二重スクロール）。
+ * - unit が 'notes'：1つ目のノーツはそのまま、2つ目から1つおき。
+ * - unit が数 g：1/g 小節ごとの区切りで切り替える。最初のノーツがある区切りはそのまま、
+ *   次の区切りの中のノーツはすべて v、その次はそのまま…。ノーツのない区切りも1つと数える。
+ */
+export function alternateScroll(
+  model: LaneModel,
+  parsed: ParsedTja,
+  lines: readonly string[],
+  targets: number[],
+  v: Complex,
+  unit: AlternateUnit = 'notes',
+): LaneChange {
+  if (unit === 'notes') return perNoteScroll(model, parsed, lines, targets, (_n, k) => (k % 2 === 1 ? v : null));
+  const g = Math.max(1, Math.round(unit));
+  let first: number | null = null;
+  return perNoteScroll(model, parsed, lines, targets, (n) => {
+    const b = blockIndex(model, notePos(n), g);
+    if (first === null) first = b; // valueOf はノーツの位置の順に呼ばれる
+    return Math.abs(b - first) % 2 === 1 ? v : null;
+  });
 }
 
 /** グリッドの位置を [a, b) で並べる */
