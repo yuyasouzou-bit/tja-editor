@@ -210,6 +210,9 @@ export class LanePanel {
   private range: { a: Pos; b: Pos } | null = null;
   /** 二重スクロールで前に選んだ切り替えの単位 */
   private altUnit = 'notes';
+  /** 二重スクロールで前に選んだオプション */
+  private altHeads = false;
+  private altBig = false;
   private rangeAnchor: Pos | null = null;
   /** 選んだ命令（行番号） */
   private selEvent: number | null = null;
@@ -2035,6 +2038,8 @@ export class LanePanel {
         { kind: 'select', key: 'unit', label: '切り替える単位', value: this.altUnit, options: ALTERNATE_UNIT_LABELS },
         { kind: 'info', key: 'out', text: '' },
         { kind: 'text', key: 'v', label: '交互に入れる SCROLL', value: scrollText({ re: base.re * 2, im: base.im * 2 }) },
+        { kind: 'check', key: 'heads', label: '区切り目の音符だけにつける（小節ごとの単位のとき）', value: this.altHeads },
+        { kind: 'check', key: 'big', label: 'SCROLL を変えた音符を大音符にする', value: this.altBig },
       ],
       '入れる',
       x,
@@ -2042,6 +2047,7 @@ export class LanePanel {
         const now = `いま ${scrollText(base)}`;
         if (vals.unit === 'notes') return `ノーツの1つ目・3つ目…はそのまま（${now}）。2つ目・4つ目…を下の値にします。`;
         const label = ALTERNATE_UNIT_LABELS.find(([k]) => k === vals.unit)?.[1] ?? '';
+        if (vals.heads === 'true') return `${label}に区切り、区切りの頭ちょうどにあるノーツを全部下の値にします（交互にはしません）。ほかのノーツはそのまま（${now}）。`;
         return `${label}に区切り、最初のノーツがある区切りはそのまま（${now}）。次の区切りの中のノーツは全部下の値、その次はそのまま…と交互にします。ノーツのない区切りも1つと数えます。`;
       },
     );
@@ -2049,9 +2055,13 @@ export class LanePanel {
     const s = readScroll(v.v);
     if (!s) return this.ws.toast('SCROLL の数が読めません', 'warn');
     this.altUnit = v.unit;
+    this.altHeads = v.heads === 'true';
+    this.altBig = v.big === 'true';
     const unit: AlternateUnit = v.unit === 'notes' ? 'notes' : Number(v.unit);
     const label = ALTERNATE_UNIT_LABELS.find(([k]) => k === v.unit)?.[1] ?? '';
-    this.gRun((m, lines, parsed) => alternateScroll(m, parsed, lines, this.gTargets(m), s, unit), `${label}に交互に SCROLL ${scrollText(s)} を入れました`);
+    const opts = { headsOnly: this.altHeads, big: this.altBig };
+    const how = unit !== 'notes' && opts.headsOnly ? `${label}の区切り目の音符に` : `${label}に交互に`;
+    this.gRun((m, lines, parsed) => alternateScroll(m, parsed, lines, this.gTargets(m), s, unit, opts), `${how} SCROLL ${scrollText(s)} を入れました${opts.big ? '（大音符）' : ''}`);
   }
 
   private async gCurve(x: number) {

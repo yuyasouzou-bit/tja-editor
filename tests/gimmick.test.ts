@@ -111,6 +111,40 @@ describe('ノーツごとの SCROLL（二重スクロール）', () => {
     expect(notesOf(out).map((n) => n.s)).toEqual(['1', '1', '1', '2', '2', '2', '1', '1', '1', '1', '2', '2', '2', '2']);
   });
 
+  it('区切り目の音符だけ：区切りの頭にあるノーツはすべて変え、ほかはそのまま', () => {
+    const text = T('1111111111111111,', '0110,');
+    const { model, parsed, lines } = setup(text);
+    const all = model.notes.map((_, i) => i);
+    const out = applyChange(text, alternateScroll(model, parsed, lines, all, { re: 2, im: 0 }, 4, { headsOnly: true }));
+    expect(notesOf(out).map((n) => n.s)).toEqual([...Array(4).fill(['2', '1', '1', '1']).flat(), '2', '2']);
+    const half = applyChange(text, alternateScroll(model, parsed, lines, all, { re: 2, im: 0 }, 2, { headsOnly: true }));
+    expect(notesOf(half).flatMap((n, i) => (n.s === '2' ? [i] : []))).toEqual([0, 8, 17]);
+    expect(notesOf(out).map((n) => n.time)).toEqual(notesOf(text).map((n) => n.time));
+  });
+
+  it('区切り目の音符だけ：頭にノーツがなければ知らせる', () => {
+    const { model, parsed, lines } = setup(T('0101,'));
+    expect(() => alternateScroll(model, parsed, lines, [0, 1], { re: 2, im: 0 }, 1, { headsOnly: true })).toThrow(GimmickError);
+  });
+
+  it('大音符にする：SCROLL を変えたノーツだけ大きくなる（ノーツごと・区切りごと・区切り目だけ）', () => {
+    const text = T('12121212,', '5008,', '#SCROLL 1', '1111,');
+    const { model, parsed, lines } = setup(text);
+    const all = model.notes.map((_, i) => i);
+    const run = (unit: 'notes' | number, headsOnly = false) =>
+      notesOf(applyChange(text, alternateScroll(model, parsed, lines, all, { re: 2, im: 0 }, unit, { big: true, headsOnly })));
+    for (const res of [run('notes'), run(4), run(2, true)]) {
+      const orig = notesOf(text);
+      expect(res.map((n) => n.time)).toEqual(orig.map((n) => n.time));
+      res.forEach((n, i) => {
+        const o = orig[i].ch;
+        expect(n.ch).toBe(n.s === '2' ? ({ '1': '3', '2': '4', '5': '6' }[o] ?? o) : o);
+      });
+      expect(res.some((n) => n.s === '2')).toBe(true);
+    }
+    expect(run(2, true).map((n) => n.ch).join('')).toBe('32123212683131');
+  });
+
   it('見た目で確かめる：同じ時刻に判定枠に来るが、速いノーツは遠くにいる', () => {
     const text = T('1111,');
     const { model, parsed, lines } = setup(text);

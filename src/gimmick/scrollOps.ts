@@ -251,11 +251,28 @@ export function blockIndex(model: LaneModel, p: Pos, g: number): number {
   return order * g + Math.min(g - 1, Math.max(0, k));
 }
 
+/** 位置 p が、小節を g 個に分けた区切りのちょうど頭にあるか */
+export function isBlockHead(p: Pos, g: number): boolean {
+  return (p.pos.n * g) % p.pos.d === 0;
+}
+
+export interface AlternateOptions {
+  /** 区切りの頭ちょうどにあるノーツだけ、どの区切りでも v にする（unit が数のときだけ） */
+  headsOnly?: boolean;
+  /** v にしたノーツを大音符にする */
+  big?: boolean;
+}
+
+/** 大音符にしたときの記号（ドン・カッ・連打。ほかは変えない） */
+const BIG_OF: Record<string, string> = { '1': '3', '2': '4', '5': '6' };
+
 /**
  * 1つおきに SCROLL を変える（二重スクロール）。
  * - unit が 'notes'：1つ目のノーツはそのまま、2つ目から1つおき。
  * - unit が数 g：1/g 小節ごとの区切りで切り替える。最初のノーツがある区切りはそのまま、
  *   次の区切りの中のノーツはすべて v、その次はそのまま…。ノーツのない区切りも1つと数える。
+ * - headsOnly：交互にはせず、区切りの頭にあるノーツだけをすべて v にする。
+ * - big：v にしたノーツだけを大音符にする。
  */
 export function alternateScroll(
   model: LaneModel,
@@ -264,15 +281,26 @@ export function alternateScroll(
   targets: number[],
   v: Complex,
   unit: AlternateUnit = 'notes',
+  opts: AlternateOptions = {},
 ): LaneChange {
-  if (unit === 'notes') return perNoteScroll(model, parsed, lines, targets, (_n, k) => (k % 2 === 1 ? v : null));
-  const g = Math.max(1, Math.round(unit));
+  const g = unit === 'notes' ? 0 : Math.max(1, Math.round(unit));
   let first: number | null = null;
-  return perNoteScroll(model, parsed, lines, targets, (n) => {
+  const hit = (n: TimedNote, k: number): boolean => {
+    if (!g) return k % 2 === 1;
+    if (opts.headsOnly) return isBlockHead(notePos(n), g);
     const b = blockIndex(model, notePos(n), g);
     if (first === null) first = b; // valueOf はノーツの位置の順に呼ばれる
-    return Math.abs(b - first) % 2 === 1 ? v : null;
+    return Math.abs(b - first) % 2 === 1;
+  };
+  const changed: TimedNote[] = [];
+  const out = perNoteScroll(model, parsed, lines, targets, (n, k) => {
+    if (!hit(n, k)) return null;
+    changed.push(n);
+    return v;
   });
+  if (g && opts.headsOnly && changed.length === 0) throw new GimmickError('選んだ中に、区切りの頭にあるノーツがありません');
+  if (opts.big) out.notes = changed.filter((n) => BIG_OF[n.ch]).map((n) => ({ p: notePos(n), ch: BIG_OF[n.ch] }));
+  return out;
 }
 
 /** グリッドの位置を [a, b) で並べる */
