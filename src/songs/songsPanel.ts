@@ -92,6 +92,8 @@ export class SongsPanel {
     this.againBtn.onclick = null;
     this.remembered = h;
   }
+  /** いま開いている Songs フォルダ（別名保存の画面を開く場所に使う） */
+  root: FileSystemDirectoryHandle | null = null;
   private remembered: FileSystemDirectoryHandle | null = null;
 
   private async reopen() {
@@ -161,6 +163,7 @@ export class SongsPanel {
   }
 
   private async scanHandle(root: FileSystemDirectoryHandle) {
+    this.root = root;
     const id = this.begin(root.name);
     let last = performance.now();
     const walk = async (dir: FileSystemDirectoryHandle, path: string[], genre: string) => {

@@ -44,6 +44,7 @@ const diff = new DiffPanel(ws, {
 const controller: AppController = new AppController(ws, text, preview);
 const songs = new SongsPanel(ws, { open: (set) => controller.openSet(set) });
 controller.lanes = lanes;
+controller.songsRoot = () => songs.root;
 const trial = new TrialMode(ws);
 controller.trial = trial;
 trial.getSelection = () => lanes.rangeTimes();

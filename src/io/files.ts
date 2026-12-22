@@ -190,6 +190,25 @@ async function writeHandle(h: FileSystemFileHandle, bytes: Uint8Array): Promise<
   await w.close();
 }
 
+/**
+ * 別名保存の画面を最初に開く場所。
+ * - Songs フォルダを開いていないとき：開いたファイル（なければ開いたフォルダ）の場所。
+ * - 開いているとき：譜面が Songs の中のものならその曲のフォルダ、ほかは Songs フォルダ。
+ */
+export async function saveStart(
+  file: FileSystemFileHandle | null,
+  dir: FileSystemDirectoryHandle | null,
+  songs: FileSystemDirectoryHandle | null,
+): Promise<FileSystemHandle | null> {
+  const own = file ?? dir;
+  if (!songs || !own) return songs ?? own;
+  try {
+    return (await songs.resolve(own)) ? own : songs;
+  } catch {
+    return songs;
+  }
+}
+
 /** 別名で保存。保存先のファイルを返す（ダウンロードのときは null） */
 export async function saveAs(
   name: string,

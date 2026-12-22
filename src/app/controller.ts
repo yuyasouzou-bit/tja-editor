@@ -30,6 +30,7 @@ import {
   pickFolder,
   pickTja,
   saveAs as saveAsFile,
+  saveStart,
   type OpenedSet,
 } from '../io/files';
 import { addBackup, deleteAutosave, deleteSound, listAutosaves, listSounds, putAutosave, putSound, type AutosaveRecord } from '../io/idb';
@@ -72,6 +73,9 @@ export class AppController {
   lanes: LanePanel | null = null;
   /** 試し打ちモード（main.ts がつなぐ） */
   trial: TrialMode | null = null;
+
+  /** 曲一覧で開いている Songs フォルダ（main.ts がつなぐ） */
+  songsRoot: () => FileSystemDirectoryHandle | null = () => null;
 
   constructor(
     readonly ws: Workspace,
@@ -211,7 +215,8 @@ export class AppController {
         const r = await overwrite(doc.fileHandle, doc.dirHandle, res.bytes, addBackup);
         this.ws.toast(`上書き保存しました${r.backupFile ? `（元のファイルは ${r.backupFile} にも保存）` : '（元のファイルはブラウザ内にバックアップ）'}`);
       } else {
-        const r = await saveAsFile(doc.name, res.bytes, doc.fileHandle ?? doc.dirHandle, (h) => this.backupBeforeSaveAs(doc, h));
+        const start = await saveStart(doc.fileHandle, doc.dirHandle, this.songsRoot());
+        const r = await saveAsFile(doc.name, res.bytes, start, (h) => this.backupBeforeSaveAs(doc, h));
         if (!r) return;
         if (r.handle) doc.fileHandle = r.handle;
         doc.name = r.name;
