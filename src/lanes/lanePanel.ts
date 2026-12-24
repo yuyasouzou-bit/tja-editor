@@ -7,7 +7,7 @@
  * - 編集の位置（カーソル）は再生位置と共有する。
  */
 import { isolateHistory } from '@codemirror/commands';
-import { Transaction } from '@codemirror/state';
+import { MapMode, Transaction } from '@codemirror/state';
 import { Emitter } from '../editor/emitter';
 import { actionOf } from '../app/keys';
 import { peaksOf, type Peaks } from '../audio/peaks';
@@ -17,10 +17,11 @@ import { BRANCH_NAMES, type TimedChart, type TimedEvent, type TimedEventType, ty
 import { BranchEditError, blockAtLine, branchBlocks, contentLine, makeBranchEdits, removeBranchEdits } from '../core/branches';
 import { MeasureOpError, repeatEdits, resampleEdits } from '../core/measureOps';
 import { BUILTIN_RHYTHMS, rhythmLabel, sanitizeRhythms, type Rhythm, type RhythmItem } from './rhythms';
-import { EditError, deleteCommandLine, editCommandArg, toOffsets } from '../core/edit';
+import { EditError, editCommandArg, toOffsets, type TextEdit } from '../core/edit';
 import { fracAdd, fracCmp, fracSub, ZERO, type Frac } from '../core/frac';
 import { NoteKind } from '../core/notes';
 import { formatTime, stateAtTime } from '../editor/query';
+import { copyMarkers, cutMarkerEdits, deleteMarkerEdits, eventWhole, findPlaced, isCopyable, pasteMarkers, type MarkerItem } from './markers';
 import { laneModel, notePos, posKey, type LaneModel, type Pos } from './model';
 import { buildLaneEdits, DEFAULT_BALLOON, type EditContext, type LaneChange, type NotePlace } from './ops';
 import {
@@ -152,6 +153,7 @@ const COL = {
     return themeColor('--playhead', '#ffe14a');
   },
   sel: 'rgba(79,214,255,0.16)',
+  selWeak: 'rgba(79,214,255,0.05)',
   gogo: 'rgba(242,120,46,0.55)',
   get barOff() {
     return themeColor('--grid-line', 'rgba(255,255,255,0.10)');
@@ -165,11 +167,13 @@ const COL = {
 
 interface Clip {
   items: RhythmItem[];
+  /** BPM・SCROLL などのマーカー */
+  markers: MarkerItem[];
 }
 let clipboard: Clip | null = null;
 
 type Drag =
-  | { k: 'box'; x0: number; t0: number; x1: number; add: boolean; moved: boolean }
+  | { k: 'box'; x0: number; t0: number; x1: number; y0: number; y1: number; add: boolean; moved: boolean }
   | { k: 'move'; anchorW: Frac; x0: number; delta: Frac | null; moved: boolean }
   | { k: 'rollEnd'; head: number; target: Pos | null }
   | { k: 'rollNew'; ch: string; head: Pos; end: Pos | null }
@@ -214,8 +218,10 @@ export class LanePanel {
   private altHeads = false;
   private altBig = false;
   private rangeAnchor: Pos | null = null;
-  /** 選んだ命令（行番号） */
-  private selEvent: number | null = null;
+  /** 選んだ命令＝マーカー（行番号） */
+  private selEvents = new Set<number>();
+  /** 範囲を囲んだレーン（rows での番号）。null ならノーツのレーンだけ */
+  private rangeRows: [LaneId, LaneId] | null = null;
   private cursor: Pos | null = null;
   private drag: Drag | null = null;
   private hoverX = -1;
@@ -308,6 +314,10 @@ export class LanePanel {
     });
     mbar.append(
       rhythmBtn,
+      mk('面⇔縁', '選んだノーツ（なければカーソルの位置）の面（ドン）と縁（カッ）を入れ替える（W）。Ctrl+A で全部選べます', () => {
+        const cur = this.current();
+        if (cur) this.flip(cur.model, this.cursorPos(cur.model));
+      }),
       mk('くり返し', '選んだ小節（なければカーソルの小節）を、命令やコメントごと後ろに写す', () => void this.repeatMeasures()),
       mk('細かく×2', '選んだ小節（なければカーソルの小節）の文字数を2倍にする（ノーツの時刻は変わりません）', () => this.resample(2)),
       mk('粗く÷2', '選んだ小節（なければカーソルの小節）の文字数を半分にする（1つおきの位置がすべて 0 のときだけ）', () => this.resample(0.5)),
@@ -345,8 +355,9 @@ export class LanePanel {
     });
     ws.events.on('change', ({ doc, trs }) => {
       if (doc !== ws.active) return;
-      // テキスト欄で書き換えたときは、命令の選択（行番号）がずれるので外す
-      if (!trs.some((t) => t.isUserEvent('input.lane'))) this.selEvent = null;
+      // レーンでの操作なら、選んだマーカーの行番号を書き換えに合わせてずらす。テキスト欄で書き換えたときは外す
+      if (trs.some((t) => t.isUserEvent('input.lane'))) this.remapSelEvents(trs);
+      else this.selEvents.clear();
       if (!this.recCommitting) this.newRecordGroup();
       redraw();
     });
@@ -466,7 +477,22 @@ export class LanePanel {
     this.selection.clear();
     this.range = null;
     this.rangeAnchor = null;
-    this.selEvent = null;
+    this.rangeRows = null;
+    this.selEvents.clear();
+  }
+
+  private remapSelEvents(trs: readonly Transaction[]) {
+    for (const t of trs) {
+      if (!t.docChanged || this.selEvents.size === 0) continue;
+      const next = new Set<number>();
+      for (const line of this.selEvents) {
+        if (line >= t.startState.doc.lines) continue;
+        // 行の終わりで追う（行の頭は、すぐ前に入った命令との境目になるため）
+        const pos = t.changes.mapPos(t.startState.doc.line(line + 1).to, -1, MapMode.TrackDel);
+        if (pos !== null) next.add(t.state.doc.lineAt(pos).number - 1);
+      }
+      this.selEvents = next;
+    }
   }
 
   /** 編集の位置。再生位置がグリッドの上にあればそこ、なければいちばん近いグリッド */
@@ -808,8 +834,23 @@ export class LanePanel {
     }
     if (x0 === null) return;
     const ruler = this.row('ruler');
+    const w = Math.max(1, x1 - x0);
+    // 全体は薄く、選んでいるレーンだけ濃く（マーカーも選んでいるかが分かるように）
+    ctx.fillStyle = COL.selWeak;
+    ctx.fillRect(x0, ruler.y + ruler.h, w, this.h);
+    const ids = d?.k === 'box' && d.moved ? this.rowsBetween(d.y0, d.y1) : this.rangeRows;
+    const a = this.row(ids?.[0] ?? 'notes');
+    const b = this.row(ids?.[1] ?? 'notes');
     ctx.fillStyle = COL.sel;
-    ctx.fillRect(x0, ruler.y + ruler.h, Math.max(1, x1 - x0), this.h);
+    ctx.fillRect(x0, a.y, w, b.y + b.h - a.y);
+  }
+
+  /** 囲んだ高さにかかるレーン（上から [始め, 終わり]）。小節番号・波形・ほかの分岐の段は入れない */
+  private rowsBetween(y0: number, y1: number): [LaneId, LaneId] {
+    const top = Math.min(y0, y1);
+    const bottom = Math.max(y0, y1);
+    const hit = this.rows.filter((r) => r.y < bottom + 0.5 && r.y + r.h > top && !['ruler', 'wave', 'branchview'].includes(r.id));
+    return hit.length ? [hit[0].id, hit[hit.length - 1].id] : ['notes', 'notes'];
   }
 
   private drawEvents(t: TimedChart, model: LaneModel) {
@@ -867,7 +908,7 @@ export class LanePanel {
       const lane = laneOfEvent(e);
       const r = this.row(lane);
       const x = this.x(e.time);
-      const selected = this.selEvent === e.line;
+      const selected = this.selEvents.has(e.line);
       const color = lane === 'gogo' ? '#f2a04a' : lane === 'barline' ? '#cfcfd8' : lane === 'gimmick' ? '#c58cf0' : lane === 'lyric' ? '#9ad08a' : '#7fc8f0';
       ctx.fillStyle = selected ? '#ffffff' : color;
       ctx.fillRect(Math.round(x), r.y + 2, 2, r.h - 4);
@@ -1156,6 +1197,7 @@ export class LanePanel {
     }
     parts.push(formatTime(now));
     if (this.selection.size) parts.push(`選択 ${this.selection.size}`);
+    if (this.selEvents.size) parts.push(`マーカー ${this.selEvents.size}`);
     const s = parts.join('　');
     if (this.info.textContent !== s) this.info.textContent = s;
   }
@@ -1219,6 +1261,12 @@ export class LanePanel {
     return best;
   }
 
+  /** 囲んだレーンの種類 */
+  private lanesBetween([a, b]: [LaneId, LaneId]): Set<LaneId> {
+    const ids = this.rows.map((r) => r.id);
+    return new Set(ids.slice(ids.indexOf(a), ids.indexOf(b) + 1));
+  }
+
   // ================================================================ マウス
 
   private pt(e: PointerEvent | MouseEvent | WheelEvent) {
@@ -1263,23 +1311,27 @@ export class LanePanel {
       return;
     }
 
+    const add = e.shiftKey || e.ctrlKey || e.metaKey;
     if (row.id !== 'notes') {
       const ev = this.eventAt(model, row.id, x);
-      this.selection.clear();
-      this.range = null;
       if (ev) {
-        this.selEvent = ev.line;
+        if (add) {
+          // Shift・Ctrl を押しながらで、いくつも選ぶ（Ctrl はもう一度で外す）
+          if (this.selEvents.has(ev.line) && !e.shiftKey) this.selEvents.delete(ev.line);
+          else this.selEvents.add(ev.line);
+        } else {
+          this.clearSelection();
+          this.selEvents.add(ev.line);
+        }
         this.invalidate();
         return;
       }
-      this.selEvent = null;
-      const p = model.snap(time, this.grid);
-      if (p) this.setCursor(model, p);
+      if (e.button === 0) this.drag = { k: 'box', x0: x, t0: time, x1: x, y0: y, y1: y, add, moved: false };
       return;
     }
 
     // ---- ノーツのレーン
-    this.selEvent = null;
+    if (this.tool !== 'select' || e.button !== 0) this.selEvents.clear();
     if (e.button === 2) {
       const i = this.noteAtX(model, x);
       if (i >= 0) this.deleteNotes(model, [i]);
@@ -1304,20 +1356,19 @@ export class LanePanel {
       if (hit >= 0) {
         const n = model.notes[hit];
         const key = posKey(notePos(n));
-        if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        if (add) {
           if (this.selection.has(key) && (e.ctrlKey || e.metaKey)) this.selection.delete(key);
           else this.selection.add(key);
         } else if (!this.selection.has(key)) {
-          this.selection.clear();
+          this.clearSelection();
           this.selection.add(key);
-          this.range = null;
         }
         const w = model.wholeOf(notePos(n));
         if (w) this.drag = { k: 'move', anchorW: w, x0: x, delta: null, moved: false };
         this.invalidate();
         return;
       }
-      this.drag = { k: 'box', x0: x, t0: time, x1: x, add: e.shiftKey || e.ctrlKey || e.metaKey, moved: false };
+      this.drag = { k: 'box', x0: x, t0: time, x1: x, y0: y, y1: y, add, moved: false };
       return;
     }
     // ペン
@@ -1335,7 +1386,7 @@ export class LanePanel {
   }
 
   private onPointerMove(e: PointerEvent) {
-    const { x } = this.pt(e);
+    const { x, y } = this.pt(e);
     this.hoverX = x;
     const d = this.drag;
     const cur = this.current();
@@ -1354,6 +1405,7 @@ export class LanePanel {
         break;
       case 'box':
         d.x1 = x;
+        d.y1 = y;
         if (Math.abs(x - d.x0) > 3) d.moved = true;
         break;
       case 'move': {
@@ -1398,12 +1450,19 @@ export class LanePanel {
         }
         const ta = this.time(Math.min(d.x0, d.x1));
         const tb = this.time(Math.max(d.x0, d.x1));
-        if (!d.add) this.selection.clear();
-        const [a, b] = model.noteRange(ta, tb);
-        for (let i = a; i < b; i++) {
-          const n = model.notes[i];
-          if (n.kind !== NoteKind.Blank && n.kind !== NoteKind.RollEnd) this.selection.add(posKey(notePos(n)));
+        if (!d.add) this.clearSelection();
+        // 囲んだレーンの中のものを選ぶ（上のレーンまで囲めば、BPM・SCROLL などのマーカーも一緒に）
+        const rows = this.rowsBetween(d.y0, d.y1);
+        const lanes = this.lanesBetween(rows);
+        if (lanes.has('notes')) {
+          const [a, b] = model.noteRange(ta, tb);
+          for (let i = a; i < b; i++) {
+            const n = model.notes[i];
+            if (n.kind !== NoteKind.Blank && n.kind !== NoteKind.RollEnd) this.selection.add(posKey(notePos(n)));
+          }
         }
+        for (const ev of model.events) if (ev.time >= ta && ev.time <= tb && lanes.has(laneOfEvent(ev))) this.selEvents.add(ev.line);
+        this.rangeRows = rows;
         const pa = model.snap(ta, this.grid);
         const pb = model.snap(tb, this.grid);
         this.range = pa && pb ? { a: pa, b: pb } : null;
@@ -1543,13 +1602,12 @@ export class LanePanel {
       const k = e.key.toLowerCase();
       if (k === 'a') {
         handled();
-        this.selection.clear();
+        this.clearSelection();
         for (const n of model.notes) if (n.kind !== NoteKind.Blank && n.kind !== NoteKind.RollEnd) this.selection.add(posKey(notePos(n)));
         this.invalidate();
       } else if (k === 'c' || k === 'x') {
         handled();
-        this.copy(model);
-        if (k === 'x') this.deleteNotes(model, this.selectedIndices(model, true));
+        this.copy(model, k === 'x');
       } else if (k === 'v') {
         handled();
         if (p) this.paste(model, p);
@@ -1575,11 +1633,8 @@ export class LanePanel {
     }
     if (code === 'Delete' || code === 'Backspace') {
       handled();
-      if (this.selEvent !== null) {
-        const line = this.selEvent;
-        this.selEvent = null;
-        this.commit(model, { lineEdits: [deleteCommandLine(this.ws.active!.lines, line)] });
-      } else if (this.selection.size) this.deleteNotes(model, this.selectedIndices(model, true));
+      if (this.selEvents.size) this.deleteNotes(model, this.selectedIndices(model, true), deleteMarkerEdits(this.ws.active!.lines, this.selEvents));
+      else if (this.selection.size) this.deleteNotes(model, this.selectedIndices(model, true));
       else if (p) {
         const i = model.noteAt(p);
         if (i >= 0) this.deleteNotes(model, [i]);
@@ -1626,7 +1681,7 @@ export class LanePanel {
     switch (act) {
       case 'flip': // ドン⇔カッ
         handled();
-        this.transform(model, p, { '1': '2', '2': '1', '3': '4', '4': '3' });
+        this.flip(model, p);
         return;
       case 'size': // 大小
         handled();
@@ -1647,6 +1702,8 @@ export class LanePanel {
   private setRange(model: LaneModel, a: Pos, b: Pos) {
     const [x, y] = model.cmp(a, b) <= 0 ? [a, b] : [b, a];
     this.range = { a: x, b: y };
+    this.rangeRows = null;
+    this.selEvents.clear();
     this.selection.clear();
     const t0 = model.timeAt(x);
     const t1 = model.timeAt(y);
@@ -1734,13 +1791,14 @@ export class LanePanel {
     this.commit(model, { notes: [...extra, ...places] });
   }
 
-  private deleteNotes(model: LaneModel, idx: number[]) {
+  /** ノーツを消す。lineEdits で、選んだマーカーを消す書き換えも1回の操作にまとめる */
+  private deleteNotes(model: LaneModel, idx: number[], lineEdits: TextEdit[] = []) {
     const set = new Set(idx);
     this.addPartners(model, set);
-    if (set.size === 0) return;
+    if (set.size === 0 && lineEdits.length === 0) return;
     const notes = [...set].map((i) => ({ p: notePos(model.notes[i]), ch: '0' }));
     for (const i of set) this.selection.delete(posKey(notePos(model.notes[i])));
-    this.commit(model, { notes });
+    this.commit(model, { notes, lineEdits });
   }
 
   private placeRoll(model: LaneModel, ch: string, head: Pos, end: Pos) {
@@ -1766,7 +1824,14 @@ export class LanePanel {
     this.commit(model, { notes });
   }
 
-  private transform(model: LaneModel, p: Pos | null, map: Record<string, string>) {
+  /** 面（ドン）と縁（カッ）を入れ替える。選んだノーツ、なければカーソルの位置のノーツ */
+  private flip(model: LaneModel, p: Pos | null) {
+    const count = this.transform(model, p, { '1': '2', '2': '1', '3': '4', '4': '3', A: 'B', B: 'A' });
+    if (count) this.ws.toast(`${count}個のノーツの面と縁を入れ替えました`);
+    else this.ws.toast('入れ替えるドン・カッがありません。先にレーンでノーツを選んでください（ドラッグ・Shift+←→・Ctrl+A で全部）', 'warn');
+  }
+
+  private transform(model: LaneModel, p: Pos | null, map: Record<string, string>): number {
     let idx = this.selectedIndices(model, false);
     if (idx.length === 0 && p) {
       const i = model.noteAt(p);
@@ -1778,7 +1843,7 @@ export class LanePanel {
       const to = map[n.ch];
       if (to) notes.push({ p: notePos(n), ch: to, balloon: n.balloonIndex >= 0 ? n.balloon : undefined });
     }
-    if (notes.length) this.commit(model, { notes });
+    return notes.length && this.commit(model, { notes }) ? notes.length : 0;
   }
 
   /** 選んだ範囲を左右反転 */
@@ -1842,6 +1907,8 @@ export class LanePanel {
     }
     if (this.commit(model, { notes })) {
       this.selection = new Set(newSel);
+      this.selEvents.clear(); // つかんで動かすのはノーツだけ
+      this.rangeRows = null;
       if (this.range) {
         const a = model.wholeOf(this.range.a);
         const b = model.wholeOf(this.range.b);
@@ -1852,15 +1919,49 @@ export class LanePanel {
     }
   }
 
-  private copy(model: LaneModel) {
-    const clip = this.clipOfSelection(model);
-    if (!clip) return;
-    clipboard = clip;
-    this.ws.toast(`${clip.items.filter((it) => it.ch !== '8').length}個のノーツをコピーしました`);
+  /** 選んだマーカー（時刻の順） */
+  private selectedEvents(model: LaneModel): TimedEvent[] {
+    return this.selEvents.size ? model.events.filter((e) => this.selEvents.has(e.line)) : [];
+  }
+
+  private copy(model: LaneModel, cut: boolean) {
+    const doc = this.ws.active;
+    if (!doc) return;
+    const evs = this.selectedEvents(model);
+    const notes = this.clipOfSelection(model, evs);
+    const mk = copyMarkers(model, doc.lines, evs, notes?.base ?? null, !!notes);
+    const items = notes?.items ?? [];
+    if (!items.length && !mk.items.length) {
+      this.ws.toast(evs.length ? '分岐の区切りなどの命令はコピーできません' : '先にレーンで、ノーツかマーカーを選んでください（クリック・ドラッグ・Shift+←→）', 'warn');
+      return;
+    }
+    clipboard = { items, markers: mk.items };
+    const what = [items.length ? `ノーツ${items.filter((it) => it.ch !== '8').length}個` : '', mk.items.length ? `マーカー${mk.items.length}個` : ''].filter(Boolean).join('と');
+    const extra: string[] = [];
+    if (mk.measuresLeft) extra.push('拍子は小節の長さが変わるので入れていません（拍子のマーカーだけを選べばコピーできます）');
+    if (mk.skipped) extra.push('分岐の区切りなどの命令は入れていません');
+    if (!mk.items.length && !evs.length) {
+      const left = this.unselectedMarkers(model);
+      if (left) extra.push(`範囲のマーカー${left}個は入っていません（上のレーンまで囲むと一緒に選べます）`);
+    }
+    if (cut) {
+      const lineEdits = cutMarkerEdits(doc.lines, mk.events);
+      this.selEvents.clear();
+      this.deleteNotes(model, this.selectedIndices(model, true), lineEdits);
+    }
+    this.ws.toast(`${what}を${cut ? '切り取り' : 'コピーし'}ました${extra.length ? '。' + extra.join('。') : ''}`);
+  }
+
+  /** 選んだ範囲の中の、選んでいないマーカーの数 */
+  private unselectedMarkers(model: LaneModel): number {
+    if (!this.range) return 0;
+    const t0 = model.timeAt(this.range.a) - 0.01;
+    const t1 = model.timeAt(this.range.b) - 0.01;
+    return model.events.filter((e) => e.time >= t0 && e.time < t1 && isCopyable(e) && !this.selEvents.has(e.line)).length;
   }
 
   /** 選んだノーツを、最初のノーツ（範囲があれば範囲の頭）からの位置で */
-  private clipOfSelection(model: LaneModel): Clip | null {
+  private clipOfSelection(model: LaneModel, evs: readonly TimedEvent[] = []): { items: RhythmItem[]; base: Frac } | null {
     const idx = this.selectedIndices(model, true);
     if (idx.length === 0) return null;
     const items = idx.map((i) => ({ n: model.notes[i], w: model.wholeOf(notePos(model.notes[i]))! })).filter((x) => x.w);
@@ -1870,17 +1971,23 @@ export class LanePanel {
       const ra = model.wholeOf(this.range.a);
       if (ra && fracCmp(ra, base) < 0) base = ra;
     }
+    // 一緒に選んだマーカーのほうが前にあれば、それを頭にする
+    for (const e of evs) {
+      const w = isCopyable(e) && e.type !== 'measure' ? eventWhole(model, e) : null;
+      if (w && fracCmp(w, base) < 0) base = w;
+    }
     items.sort((x, y) => fracCmp(x.w, y.w));
-    return { items: items.map((it) => ({ w: fracSub(it.w, base), ch: it.n.ch, balloon: it.n.balloonIndex >= 0 ? it.n.balloon : undefined })) };
+    return { base, items: items.map((it) => ({ w: fracSub(it.w, base), ch: it.n.ch, balloon: it.n.balloonIndex >= 0 ? it.n.balloon : undefined })) };
   }
 
   private paste(model: LaneModel, at: Pos) {
-    if (clipboard) this.placeItems(model, at, clipboard.items);
+    if (clipboard) this.placeItems(model, at, clipboard.items, clipboard.markers);
   }
 
-  private placeItems(model: LaneModel, at: Pos, items: readonly RhythmItem[]): boolean {
+  private placeItems(model: LaneModel, at: Pos, items: readonly RhythmItem[], markers: readonly MarkerItem[] = []): boolean {
     const base = model.wholeOf(at);
-    if (!base) return false;
+    const doc = this.ws.active;
+    if (!base || !doc) return false;
     const notes: NotePlace[] = [];
     const newSel: string[] = [];
     for (const it of items) {
@@ -1889,13 +1996,16 @@ export class LanePanel {
       notes.push({ p, ch: it.ch, balloon: it.balloon });
       if (it.ch !== '8') newSel.push(posKey(p));
     }
-    if (notes.length < items.length) this.ws.toast('譜面の終わりより後ろのノーツは置けませんでした', 'warn');
-    if (notes.length && this.commit(model, { notes })) {
-      this.selection = new Set(newSel);
-      this.range = null;
-      return true;
-    }
-    return false;
+    const mk = pasteMarkers(model, doc.lines, at, markers);
+    if (notes.length < items.length || mk.outside) this.ws.toast('譜面の終わりより後ろのものは置けませんでした', 'warn');
+    if (!notes.length && !mk.placed.length) return false;
+    if (!this.commit(model, { notes, ...mk.change })) return false;
+    this.clearSelection();
+    this.selection = new Set(newSel);
+    const cur = this.current();
+    if (cur) this.selEvents = new Set(findPlaced(cur.model, mk.placed));
+    if (mk.replaced) this.ws.toast(`同じ位置にあったマーカー${mk.replaced}個の値を置き換えました`);
+    return true;
   }
 
   // ---------------------------------------------------------------- ギミック（スクロール）
@@ -2568,7 +2678,7 @@ export class LanePanel {
   }
 
   private editEvent(model: LaneModel, ev: TimedEvent, x: number, y: number) {
-    this.selEvent = ev.line;
+    this.selEvents = new Set([ev.line]);
     this.invalidate();
     const editable: TimedEventType[] = ['bpm', 'measure', 'scroll', 'hispeed', 'delay', 'lyric', 'other', 'sudden', 'jposscroll', 'direction', 'section', 'branchstart', 'levelhold'];
     if (!editable.includes(ev.type) && ev.arg === '') {

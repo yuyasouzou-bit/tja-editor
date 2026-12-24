@@ -518,7 +518,7 @@ const isNoteFragment = (raw: string | undefined) => raw !== undefined && /^\s*[0
  * 命令を消したあと前後のノーツの行を1行につなげ直す（"1" "#SCROLL 2" "1," → "11,"）。
  * canJoin(line) が false の行の並びや、コメントのある行はつながない。
  */
-function joinOrDelete(lines: readonly string[], sorted: number[], canJoin: (line: number) => boolean): TextEdit[] {
+export function joinOrDelete(lines: readonly string[], sorted: number[], canJoin: (line: number) => boolean): TextEdit[] {
   const edits: TextEdit[] = [];
   for (let i = 0; i < sorted.length; ) {
     let j = i;

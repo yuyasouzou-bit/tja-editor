@@ -39,7 +39,7 @@ export const KEY_ACTIONS: KeyActionDef[] = [
   { id: 'speedUp', label: '再生速度を上げる', defaults: ['KeyC'], loose: true },
   { id: 'scrollDown', label: '見た目の速さを下げる', defaults: ['char:[', 'char:「'] },
   { id: 'scrollUp', label: '見た目の速さを上げる', defaults: ['char:]', 'char:」'] },
-  { id: 'flip', label: 'ドン⇔カッ反転（レーン）', defaults: ['KeyW'] },
+  { id: 'flip', label: '面（ドン）⇔縁（カッ）反転（レーン）', defaults: ['KeyW'] },
   { id: 'size', label: '大小の切り替え（レーン）', defaults: ['KeyQ'] },
   { id: 'mirror', label: '左右反転（レーン）', defaults: ['KeyH'] },
   { id: 'loop', label: '区間ループ', defaults: ['KeyL'] },
