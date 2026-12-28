@@ -112,7 +112,7 @@ export class DiffPanel {
         this.files.unshift(item);
         if (this.files.length > 5) this.files.pop();
         this.base = { kind: 'file', ...item };
-      }
+      } else if (set) this.ws.toast('tja ファイルが選ばれていません（.tja のファイルを選んでください）', 'warn');
     } else if (v.startsWith('doc:')) this.base = { kind: 'doc', id: v.slice(4) };
     else if (v.startsWith('file:')) this.base = { kind: 'file', ...this.files[Number(v.slice(5))] };
     else this.base = { kind: 'saved' };

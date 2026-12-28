@@ -69,12 +69,23 @@ export async function collectFiles(files: Iterable<File>, handles?: (FileSystemF
   return set;
 }
 
+/**
+ * input type=file の accept（iPhone・iPad の Safari など、showOpenFilePicker がないときに使う）。
+ * - tja: 何も指定しない。iOS は accept を「知っているファイルの種類」に置きかえるので、
+ *   .tja のような知らない拡張子を書くと、ファイル選択の画面で tja が灰色になって選べない。
+ *   すべてのファイルを選べるようにして、読み込むときに拡張子で tja と音声を分ける（collectFiles）。
+ * - audio: 音声の種類は iOS も知っているので、今まで通り絞りこむ。
+ */
+export function inputAccept(kind: 'tja' | 'audio'): string {
+  return kind === 'tja' ? '' : AUDIO_EXT.join(',') + ',audio/*';
+}
+
 /** input type=file で選ぶ（iPad など） */
 function pickWithInput(accept: string, multiple: boolean, directory = false): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = accept;
+    if (accept) input.accept = accept;
     input.multiple = multiple;
     if (directory) (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
     input.style.display = 'none';
@@ -108,7 +119,7 @@ export async function pickTja(): Promise<OpenedSet | null> {
     const files = await Promise.all(handles.map((h) => h.getFile()));
     return collectFiles(files, handles);
   }
-  const files = await pickWithInput('.tja,' + AUDIO_EXT.join(',') + ',audio/*,text/plain', true);
+  const files = await pickWithInput(inputAccept('tja'), true);
   if (files.length === 0) return null;
   return collectFiles(files);
 }
@@ -148,7 +159,7 @@ export async function pickAudio(): Promise<File | null> {
       return null;
     }
   }
-  const [f] = await pickWithInput(AUDIO_EXT.join(',') + ',audio/*', false);
+  const [f] = await pickWithInput(inputAccept('audio'), false);
   return f ?? null;
 }
 

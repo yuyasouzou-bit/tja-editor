@@ -119,7 +119,17 @@ export class AppController {
 
   async open(): Promise<void> {
     const set = await pickTja();
-    if (set) await this.openSet(set);
+    if (!set) return;
+    if (set.tjas.length === 0) {
+      // iPhone などではどのファイルでも選べるので、tja 以外だけが選ばれたときに知らせる
+      if (set.audios.size > 0 && this.ws.active) {
+        await this.loadAudio(this.ws.active, [...set.audios.values()][0]);
+        return;
+      }
+      this.ws.toast('tja ファイルが選ばれていません（.tja のファイルを選んでください）', 'warn');
+      return;
+    }
+    await this.openSet(set);
   }
 
   async openFolder(): Promise<void> {
