@@ -278,7 +278,9 @@ export class Playback {
     }
     const src = this.getSource();
     const from = this.scheduledUntil;
-    let to = this.time + LOOKAHEAD_MS * this._speed;
+    // 予約は時計（currentTime）を基準にする。this.time は音の出力遅れを引いた値なので、
+    // Bluetooth など遅れが大きい機器では先読みが足りず、音が全部捨てられてしまう
+    let to = this.anchorTime + (this.ctx.currentTime - this.anchorCtx) * 1000 * this._speed + LOOKAHEAD_MS * this._speed;
     if (this._loop) to = Math.min(to, this._loop.end - 0.5);
     if (to <= from) return;
     this.scheduledUntil = to;
