@@ -23,6 +23,7 @@ import { NoteKind } from '../core/notes';
 import { formatTime, stateAtTime } from '../editor/query';
 import { copyMarkers, cutMarkerEdits, deleteMarkerEdits, eventWhole, findPlaced, isCopyable, pasteMarkers, type MarkerItem } from './markers';
 import { laneModel, notePos, posKey, type LaneModel, type Pos } from './model';
+import { fitRowHeights } from './rowHeights';
 import { buildLaneEdits, DEFAULT_BALLOON, type EditContext, type LaneChange, type NotePlace } from './ops';
 import {
   EASE_LABELS,
@@ -73,6 +74,9 @@ const TOOLS: { id: Tool; label: string; title: string }[] = [
   { id: '7', label: '風船', title: '風船（ドラッグで長さ。打数はBALLOONに自動で入る）' },
   { id: 'erase', label: '消しゴム', title: 'ノーツを消す（ドラッグでまとめて）' },
 ];
+
+/** 段が低いときは、文字も小さくする */
+const rowFont = (r: { h: number }) => `${Math.max(8, Math.min(11, r.h - 1))}px system-ui, sans-serif`;
 
 type LaneId = 'ruler' | 'bpm' | 'measure' | 'scroll' | 'gimmick' | 'gogo' | 'barline' | 'notes' | 'branchview' | 'lyric' | 'wave';
 interface Row {
@@ -559,45 +563,40 @@ export class LanePanel {
   }
 
   private layoutRows() {
-    const small = 20;
-    const defs: [LaneId, string, number][] = [
-      ['ruler', '小節', 20],
-      ['bpm', 'BPM', small],
-      ['measure', '拍子', small],
-      ['scroll', 'SCROLL', small],
-      ['gimmick', 'その他', small],
-      ['gogo', 'ゴーゴー', 14],
-      ['barline', '小節線', 14],
-      ['notes', 'ノーツ', 0],
-      ['lyric', '歌詞', small],
-      ['wave', '波形', 44],
-    ];
-    const fixed = defs.reduce((a, d) => a + d[2], 0);
-    const notesH = Math.max(48, this.h - fixed);
     const doc = this.ws.active;
     const branched = !!this.ws.timing(doc)?.hasBranches;
     const active = doc?.branch ?? 0;
-    let y = 0;
-    this.rows = [];
-    for (const [id, label, h] of defs) {
-      if (id === 'notes' && branched && this.branchRowsOn()) {
-        // 普通・玄人・達人を上から順に。編集する分岐の段を広く、ほかは細く
-        const other = Math.max(22, Math.floor(notesH * 0.2));
-        const main = Math.max(40, notesH - other * 2);
-        for (let b = 0; b < 3; b++) {
-          const on = b === active;
-          const r: Row = on
-            ? { id: 'notes', label: `▶ ${BRANCH_NAMES[b]}`, y, h: main, branch: b }
-            : { id: 'branchview', label: BRANCH_NAMES[b], y, h: other, branch: b };
-          this.rows.push(r);
-          y += r.h;
-        }
-        continue;
+    // [段, 見出し, ふだんの高さ, 縮めたときの高さ, 分岐]
+    const defs: [LaneId, string, number, number, number?][] = [
+      ['ruler', '小節', 20, 14],
+      ['bpm', 'BPM', 20, 10],
+      ['measure', '拍子', 20, 10],
+      ['scroll', 'SCROLL', 20, 10],
+      ['gimmick', 'その他', 20, 10],
+      ['gogo', 'ゴーゴー', 14, 9],
+      ['barline', '小節線', 14, 9],
+    ];
+    if (branched && this.branchRowsOn()) {
+      // 普通・玄人・達人を上から順に。編集する分岐の段を広く、ほかは細く
+      const rest = defs.reduce((a, d) => a + d[2], 0) + 20 + 44;
+      const other = Math.max(22, Math.floor((this.h - rest) * 0.2));
+      for (let b = 0; b < 3; b++) {
+        if (b === active) defs.push(['notes', `▶ ${BRANCH_NAMES[b]}`, 40, 34, b]);
+        else defs.push(['branchview', BRANCH_NAMES[b], other, 13, b]);
       }
-      const r: Row = { id, label: id === 'notes' && branched ? `ノーツ ${BRANCH_NAMES[active]}` : label, y, h: id === 'notes' ? notesH : h };
-      this.rows.push(r);
+    } else defs.push(['notes', branched ? `ノーツ ${BRANCH_NAMES[active]}` : 'ノーツ', 48, 42]);
+    defs.push(['lyric', '歌詞', 20, 10], ['wave', '波形', 44, 28]);
+    const hs = fitRowHeights(
+      defs.map((d) => ({ full: d[2], min: d[3] })),
+      defs.findIndex((d) => d[0] === 'notes'),
+      this.h,
+    );
+    let y = 0;
+    this.rows = defs.map(([id, label, , , branch], i) => {
+      const r: Row = branch === undefined ? { id, label, y, h: hs[i] } : { id, label, y, h: hs[i], branch };
       y += r.h;
-    }
+      return r;
+    });
   }
 
   invalidate(): void {
@@ -674,6 +673,7 @@ export class LanePanel {
     for (const r of this.rows) {
       ctx.fillStyle = r.id === 'notes' ? COL.text : COL.text2;
       if (r.id === 'notes' && r.branch !== undefined) ctx.fillStyle = COL.playhead;
+      ctx.font = rowFont(r);
       ctx.fillText(r.label, 6, r.y + r.h / 2);
       ctx.fillStyle = COL.grid;
       ctx.fillRect(0, r.y + r.h - 1, this.w, 1);
@@ -884,7 +884,7 @@ export class LanePanel {
 
     // 最初のBPM（ヘッダー）
     const br = this.row('bpm');
-    ctx.font = '11px system-ui, sans-serif';
+    ctx.font = rowFont(br);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     if (model.measures.length) {
@@ -912,7 +912,8 @@ export class LanePanel {
       const color = lane === 'gogo' ? '#f2a04a' : lane === 'barline' ? '#cfcfd8' : lane === 'gimmick' ? '#c58cf0' : lane === 'lyric' ? '#9ad08a' : '#7fc8f0';
       ctx.fillStyle = selected ? '#ffffff' : color;
       ctx.fillRect(Math.round(x), r.y + 2, 2, r.h - 4);
-      if (r.h >= 18 || lane === 'lyric') {
+      if (lane !== 'gogo' && lane !== 'barline') {
+        ctx.font = rowFont(r);
         const label = eventLabel(e);
         const lx = Math.max(x + 4, (lastX.get(lane) ?? -1e9) + 4);
         ctx.fillStyle = selected ? '#ffffff' : COL.text;
