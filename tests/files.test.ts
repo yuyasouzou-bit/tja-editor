@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { collectFiles, inputAccept } from '../src/io/files';
+import { collectFiles, inputAccept, isIos } from '../src/io/files';
 
 describe('ファイル選択（iPhone・iPad）', () => {
   it('tja を選ぶときは accept を指定しない（iOS で .tja が灰色にならないように）', () => {
     expect(inputAccept('tja')).toBe('');
+  });
+
+  it('iPad は Mac と名乗っていても見分ける', () => {
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15';
+    expect(isIos({ userAgent: mac, platform: 'MacIntel', maxTouchPoints: 5 })).toBe(true);
+    expect(isIos({ userAgent: mac, platform: 'MacIntel', maxTouchPoints: 0 })).toBe(false);
+    expect(isIos({ userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/150', platform: 'Win32', maxTouchPoints: 10 })).toBe(false);
   });
 
   it('音声を選ぶときは今まで通り音声に絞る', () => {

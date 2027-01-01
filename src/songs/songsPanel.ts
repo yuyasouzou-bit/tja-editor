@@ -96,6 +96,11 @@ export class SongsPanel {
   root: FileSystemDirectoryHandle | null = null;
   private remembered: FileSystemDirectoryHandle | null = null;
 
+  /** まだ曲を読んでいないか（読み込み直しても失うものがないか） */
+  get isEmpty(): boolean {
+    return !this.busy && this.rows.length === 0;
+  }
+
   private async reopen() {
     const h = this.remembered;
     if (!h) return;

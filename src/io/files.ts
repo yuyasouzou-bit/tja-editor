@@ -26,6 +26,12 @@ type PermissionHandle = FileSystemHandle & {
   requestPermission?: (o: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
 };
 
+/**
+ * iPhone・iPad か（iPad の Safari は Mac と名乗るので、タッチできるかでも見分ける）。
+ */
+export const isIos = (n: { userAgent: string; platform?: string; maxTouchPoints?: number } = navigator) =>
+  /iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === 'MacIntel' && (n.maxTouchPoints ?? 0) > 1);
+
 const fsw = (): FsWindow => window as unknown as FsWindow;
 
 export const canOpenDirect = () => typeof fsw().showOpenFilePicker === 'function';
@@ -105,7 +111,8 @@ function pickWithInput(accept: string, multiple: boolean, directory = false): Pr
 /** tja（と音声）を選んで開く */
 export async function pickTja(): Promise<OpenedSet | null> {
   const w = fsw();
-  if (w.showOpenFilePicker) {
+  // iOS では拡張機能などが showOpenFilePicker を足していても使わない（.tja で絞りこむと灰色になるため）
+  if (w.showOpenFilePicker && !isIos()) {
     let handles: FileSystemFileHandle[];
     try {
       handles = await w.showOpenFilePicker({

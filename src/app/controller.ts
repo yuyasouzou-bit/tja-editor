@@ -43,6 +43,8 @@ export interface ControllerUi {
   showHelp(): void;
   showSettings(): void;
   confirm(message: string): Promise<boolean>;
+  /** 「新しい版に更新」ボタンを出す */
+  showUpdate(): void;
 }
 
 const NEW_TEMPLATE = [

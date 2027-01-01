@@ -23,6 +23,7 @@
   let toasts = $state<(Toast & { id: number })[]>([]);
   let restorable = $state<AutosaveRecord[]>([]);
   let dragging = $state(false);
+  let updateReady = $state(false);
   let helpDialog: HTMLDialogElement;
   let settingsDialog: HTMLDialogElement;
   let restoreDialog: HTMLDialogElement;
@@ -128,6 +129,7 @@
           resolveUnmappable = res;
           unmappableDialog.showModal();
         }),
+      showUpdate: () => (updateReady = true),
       showHelp: () => helpDialog.showModal(),
       showSettings: () => settingsDialog.showModal(),
       confirm: (text) =>
@@ -144,6 +146,12 @@
     return () => offs.forEach((f) => f());
   });
   let changeQueued = false;
+
+  /** 新しい版に切り替える（ページを読み込み直す） */
+  async function applyUpdate() {
+    if (ws.docs.length > 0 && !(await c.ui!.confirm('ページを読み込み直して、新しい版に切り替えます。開いている譜面は閉じます。先に保存しておいてください。\n切り替えますか？'))) return;
+    location.reload();
+  }
 
   function updateTime() {
     timeText = formatTime(ws.playback.time);
@@ -270,6 +278,9 @@
       <button class:on={trialOn} onclick={() => c.toggleTrial()} disabled={!doc} title="試し打ち（Alt+T）。区間（レーンで選んだ範囲・区間ループ・なければ今の小節から最後まで）を再生し、8キーで叩くと 良・可・不可 が出る。判定の幅は OpenTaiko と同じ">試し打ち</button>
     </div>
     <div class="group right">
+      {#if updateReady}
+        <button class="primary" onclick={() => void applyUpdate()} title="新しい版が出ています。押すと読み込み直します">新しい版に更新</button>
+      {/if}
       <button onclick={() => settingsDialog.showModal()} title="設定">設定</button>
       <button onclick={() => helpDialog.showModal()} title="ショートカット一覧（F1）">？</button>
     </div>

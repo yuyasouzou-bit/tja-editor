@@ -20,6 +20,7 @@ import { Layout } from './ui/layout';
 import { AppController } from './app/controller';
 import { TrialMode } from './play/trialMode';
 import { installShortcuts } from './app/shortcuts';
+import { watchUpdates } from './app/update';
 
 const ws = new Workspace();
 // 保存してある見た目（色）を、画面を作る前に当てる
@@ -91,6 +92,14 @@ window.addEventListener('beforeunload', (e) => {
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+// 古い版のまま開きっぱなしにならないように、新しい版が出たら切り替える
+if (import.meta.env.PROD) {
+  watchUpdates({
+    canReload: () =>
+      ws.docs.length === 0 && songs.isEmpty && !document.querySelector('dialog[open], input[type="file"]'),
+    onAvailable: () => controller.ui?.showUpdate(),
   });
 }
 
